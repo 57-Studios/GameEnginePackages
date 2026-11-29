@@ -1,21 +1,21 @@
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace Studios57.DeformableSnow.Editor
 {
     /// <summary>
-    /// One-click authoring for the DeformableSnow rig: build it, tune the material, and
-    /// prove the result tracks, without editing scripts or running CLI commands.
+    /// Authoring for the DeformableSnow renderer feature: add it to the active URP renderer,
+    /// assign the appearance material, and tune the shared material, without editing project
+    /// assets by hand.
     ///
-    /// Scene and prefab setup are handled by the authoring classes so they can run without the window.
+    /// The snow layer is screen-space, so setup owns no scene object. Volumes are optional and
+    /// are added separately when a scene needs footprints.
     /// </summary>
     public sealed class DeformableSnowSetupWindow : EditorWindow
     {
-        private static readonly string[] TabNames = { "Setup", "Appearance", "Validate", "Characters" };
+        private static readonly string[] TabNames = { "Setup", "Appearance", "Characters" };
 
         [SerializeField] private int tab;
         [SerializeField] private DeformableSnowSetupSettings settings = new DeformableSnowSetupSettings();
@@ -44,15 +44,8 @@ namespace Studios57.DeformableSnow.Editor
         private bool appearanceDirty;
         private string appearanceStatus;
 
-        private string validationText;
         private string characterReport;
         private MessageType characterReportType;
-
-        private readonly List<Terrain> targets = new List<Terrain>();
-        private readonly Dictionary<Terrain, TerrainFit> fitCache = new Dictionary<Terrain, TerrainFit>();
-        private SerializedObject window;
-        private SerializedProperty terrainSlots;
-        private int fitHash;
 
         [MenuItem("57Studios/Deformable Snow Setup")]
         public static void Open() => GetWindow<DeformableSnowSetupWindow>("Deformable Snow Setup");
@@ -61,12 +54,18 @@ namespace Studios57.DeformableSnow.Editor
         {
             if (settings == null)
                 settings = new DeformableSnowSetupSettings();
-            if ((settings.Terrains == null || settings.Terrains.Length == 0) && settings.Terrain != null)
-                settings.Terrains = new[] { settings.Terrain };
-            settings.Terrain = null;
-            window = new SerializedObject(this);
-            terrainSlots = window.FindProperty("settings.Terrains");
+            LoadFeatureSettings();
             LoadAppearance();
+        }
+
+        private void LoadFeatureSettings()
+        {
+            if (DeformableSnowSetup.CheckActiveRenderer(out _, out var renderer) != null)
+                return;
+
+            DeformableSnowLayerFeature feature = DeformableSnowSetup.FindFeature(renderer);
+            if (feature != null)
+                DeformableSnowSetup.ReadFeatureSettings(feature, settings);
         }
 
         private void OnGUI()
@@ -82,17 +81,109 @@ namespace Studios57.DeformableSnow.Editor
             switch (tab)
             {
                 case 1: DrawAppearance(); break;
-                case 2: DrawValidate(); break;
-                case 3: DrawCharacters(); break;
+                case 2: DrawCharacters(); break;
                 default: DrawSetup(); break;
             }
 
             EditorGUILayout.EndScrollView();
         }
 
+        private void DrawSetup()
+        {
+            EditorGUILayout.LabelField("Renderer", EditorStyles.boldLabel);
+            string problem = DeformableSnowSetup.CheckActiveRenderer(out var pipeline, out var renderer);
+            bool hasRenderer = pipeline != null && renderer != null;
+
+            if (problem != null)
+            {
+                EditorGUILayout.HelpBox(problem, MessageType.Warning);
+            }
+            else
+            {
+                EditorGUILayout.LabelField("Pipeline", AssetDatabase.GetAssetPath(pipeline));
+                EditorGUILayout.LabelField("Renderer", AssetDatabase.GetAssetPath(renderer));
+                EditorGUILayout.LabelField("Camera Depth Texture",
+                    pipeline.supportsCameraDepthTexture ? "Enabled" : "Will be enabled by setup");
+
+                bool installed = DeformableSnowSetup.HasFeature(renderer);
+                DeformableSnowLayerFeature feature = DeformableSnowSetup.FindFeature(renderer);
+                string featureState = !installed
+                    ? "Deformable Snow Layer is not installed on the active renderer. Setup adds it, assigns the appearance material, and enables the depth texture."
+                    : feature.isActive
+                        ? "Deformable Snow Layer is installed and active on the active renderer. Setup updates its settings; it does not create scene objects."
+                        : "Deformable Snow Layer is installed but inactive. Press Update Renderer Setup to enable it.";
+                EditorGUILayout.HelpBox(featureState, installed && feature.isActive ? MessageType.Info : MessageType.None);
+            }
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Feature Settings", EditorStyles.boldLabel);
+            settings.UseExclusionMask = EditorGUILayout.Toggle(new GUIContent("Use Exclusion Mask",
+                    "Draw a mask that keeps objects on the selected layers clear of snow."),
+                settings.UseExclusionMask);
+
+            using (new EditorGUI.DisabledScope(!settings.UseExclusionMask))
+            {
+                int layerMask = EditorGUILayout.MaskField(new GUIContent("Exclusion Layers",
+                        "Characters and props belong here. The terrain must not."),
+                    UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(settings.ExclusionLayers),
+                    UnityEditorInternal.InternalEditorUtility.layers);
+                settings.ExclusionLayers = UnityEditorInternal.InternalEditorUtility
+                    .ConcatenatedLayersMaskToLayerMask(layerMask);
+            }
+
+            settings.InjectInSceneView = EditorGUILayout.Toggle(new GUIContent("Draw in Scene View",
+                    "Run the snow composite in the Scene view as well as the Game view."),
+                settings.InjectInSceneView);
+
+            EditorGUILayout.HelpBox("The exclusion mask is what keeps characters and props from being painted white. "
+                + "Leave it empty when the scene has nothing that needs to stay clear.", MessageType.None);
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Appearance", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Material", DeformableSnowSetup.MaterialAssetPath, EditorStyles.wordWrappedLabel);
+            settings.ResetAppearance = EditorGUILayout.Toggle(new GUIContent("Reset Appearance",
+                    "Rewrite the shared material to the shipped defaults before assigning it."),
+                settings.ResetAppearance);
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Assets", EditorStyles.boldLabel);
+            settings.SaveAssets = EditorGUILayout.Toggle(new GUIContent("Save renderer assets",
+                    "Save the renderer and pipeline assets after setup. Turn off to review the changes before saving."),
+                settings.SaveAssets);
+
+            EditorGUILayout.Space();
+            using (new EditorGUI.DisabledScope(!hasRenderer || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                bool installed = hasRenderer && DeformableSnowSetup.HasFeature(renderer);
+                if (GUILayout.Button(installed ? "Update Renderer Setup" : "Set Up Renderer", GUILayout.Height(30)))
+                {
+                    string report = DeformableSnowSetup.Run(settings);
+                    SetStatus(report, problem == null ? MessageType.Info : MessageType.Warning);
+                    LoadAppearance();
+                }
+            }
+
+            using (new EditorGUI.DisabledScope(!hasRenderer || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button("Remove Deformable Snow Layer", GUILayout.Height(22)))
+                    SetStatus(DeformableSnowSetup.Clear(settings), MessageType.Info);
+            }
+
+            EditorGUILayout.Space();
+            EditorGUILayout.HelpBox("Volumes are separate. Add a Deformable Snow Volume to a scene, "
+                + "or enable Add Following Snow Volume on a character prefab, when you want footprints.",
+                MessageType.None);
+
+            if (!string.IsNullOrEmpty(status))
+            {
+                EditorGUILayout.Space();
+                EditorGUILayout.HelpBox(status, statusType);
+            }
+        }
+
         private void DrawCharacters()
         {
-            EditorGUILayout.HelpBox("Assign a character prefab and pick its foot bones. Setup saves a footprint box on each selected bone. Adjust the generated BoxCollider in Prefab Mode to fit the sole.",
+            EditorGUILayout.HelpBox("Assign a character prefab and pick its foot bones. Setup saves a footprint box on each selected bone. Adjust the generated BoxCollider in Prefab Mode to fit the sole, or replace it with any other collider type.",
                 MessageType.Info);
 
             for (int i = 0; i < characters.Count; i++)
@@ -220,156 +311,6 @@ namespace Studios57.DeformableSnow.Editor
             protected override void ItemSelected(AdvancedDropdownItem item) => select(((BoneItem)item).Bone);
         }
 
-        private void DrawSetup()
-        {
-            Scene scene = EditorSceneManager.GetActiveScene();
-            window.Update();
-            EditorGUILayout.PropertyField(terrainSlots, new GUIContent("Snow Terrains"), true);
-            if (window.ApplyModifiedProperties())
-                fitCache.Clear();
-            EditorGUILayout.HelpBox("Add terrains from any open scene. If every slot is empty, setup uses the active scene's main terrain.",
-                MessageType.None);
-
-            string problem = DeformableSnowSetup.ResolveTerrains(settings, scene, targets);
-            if (problem != null)
-                EditorGUILayout.HelpBox(problem, MessageType.Warning);
-            else
-                EditorGUILayout.HelpBox("Setup replaces the snow rig in each listed scene. One Ctrl+Z undoes the setup.",
-                    MessageType.Info);
-
-            settings.AutoFit = EditorGUILayout.Toggle("Fit to Terrain", settings.AutoFit);
-            if (settings.AutoFit)
-                settings.TargetTexelSize = EditorGUILayout.FloatField("Target Texel (m)", settings.TargetTexelSize);
-
-            settings.Resolution = EditorGUILayout.IntPopup("Heightfield", settings.Resolution,
-                new[] { "256", "512", "1024", "2048" }, new[] { 256, 512, 1024, 2048 });
-            settings.Centre = EditorGUILayout.Vector2Field("Preferred Centre (world XZ)", settings.Centre);
-            if (!settings.AutoFit)
-                settings.VolumeSize = EditorGUILayout.FloatField("Volume Size (m)", settings.VolumeSize);
-
-            bool validPlacements = true;
-            if (problem == null)
-            {
-                foreach (Terrain terrain in targets)
-                    validPlacements &= DrawFitPreview(terrain);
-            }
-
-            settings.SnowDepth = EditorGUILayout.FloatField("Snow Depth (m)", settings.SnowDepth);
-            settings.ContactBand = EditorGUILayout.FloatField("Contact Band (m)", settings.ContactBand);
-            EditorGUILayout.HelpBox("Contact band is how far above the ground a foot still marks the snow. "
-                + "It must stay well below the gait step lift or the swing foot smears the prints together.",
-                MessageType.None);
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Coverage", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Snow is a screen-space pass over the depth buffer, so it covers the "
-                + "whole terrain without any mesh. Coverage follows the ground slope: level surfaces hold "
-                + "snow and steep ones shed it, which also keeps grass billboards from being painted.",
-                MessageType.None);
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Test Rig", EditorStyles.boldLabel);
-            settings.ContactGain = EditorGUILayout.FloatField("Contact Gain", settings.ContactGain);
-            settings.RefillPerSecond = EditorGUILayout.FloatField("Refill (/s)", settings.RefillPerSecond);
-            settings.WalkSpeed = EditorGUILayout.FloatField("Walk Speed (m/s)", settings.WalkSpeed);
-            settings.StepFrequency = EditorGUILayout.FloatField("Step Frequency (Hz)", settings.StepFrequency);
-            settings.StepLength = EditorGUILayout.FloatField("Step Length (m)", settings.StepLength);
-            settings.StepLift = EditorGUILayout.FloatField("Step Lift (m)", settings.StepLift);
-            settings.LiftSharpness = EditorGUILayout.Slider("Lift Sharpness", settings.LiftSharpness, 0.2f, 1f);
-
-            EditorGUILayout.Space();
-            if (GUILayout.Button("Use Scene View Pivot as Centre"))
-            {
-                if (SceneView.lastActiveSceneView != null)
-                {
-                    Vector3 pivot = SceneView.lastActiveSceneView.pivot;
-                    settings.Centre = new Vector2(pivot.x, pivot.z);
-                }
-                else
-                {
-                    SetStatus("No scene view is open.", MessageType.Warning);
-                }
-            }
-
-            settings.ResetAppearance = EditorGUILayout.Toggle("Reset appearance on setup", settings.ResetAppearance);
-            settings.SaveScene = EditorGUILayout.Toggle(new GUIContent("Save target scenes",
-                "Saves each target scene with an existing file, including its pending edits."), settings.SaveScene);
-
-            EditorGUILayout.Space();
-            using (new EditorGUI.DisabledScope(problem != null || !validPlacements || EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                if (GUILayout.Button("Set Up Rig", GUILayout.Height(30)))
-                {
-                    string report = DeformableSnowSetup.Run(settings);
-                    SetStatus(report, problem == null ? MessageType.Info : MessageType.Warning);
-                    LoadAppearance();
-                }
-            }
-
-            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                if (GUILayout.Button("Clear Rig in Active Scene", GUILayout.Height(22)))
-                    SetStatus(DeformableSnowSetup.Clear(), MessageType.Info);
-            }
-
-            if (!string.IsNullOrEmpty(status))
-            {
-                EditorGUILayout.Space();
-                EditorGUILayout.HelpBox(status, statusType);
-            }
-        }
-
-        /// <summary>
-        /// Shows exactly what the terrain will produce before anything is written, so the fit is
-        /// reviewable rather than a surprise in the inspector. The result is cached because fitting
-        /// samples the heightmap and OnGUI runs for every repaint and input event.
-        /// </summary>
-        private bool DrawFitPreview(Terrain terrain)
-        {
-            TerrainFit fit = CachedFit(terrain);
-            EditorGUILayout.Space();
-            Scene scene = terrain.gameObject.scene;
-            EditorGUILayout.LabelField(terrain.name, EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Scene", string.IsNullOrEmpty(scene.path) ? scene.name + " (unsaved)" : scene.path);
-
-            if (!fit.Valid)
-            {
-                EditorGUILayout.HelpBox(fit.Warning ?? "Cannot fit to this terrain.", MessageType.Warning);
-                return false;
-            }
-
-            EditorGUILayout.LabelField("Centre", fit.Centre.ToString("F1"));
-            EditorGUILayout.LabelField("Volume", fit.VolumeSize.ToString("F1") + " m  ("
-                + fit.TexelSize.ToString("F3") + " m per texel)");
-            EditorGUILayout.LabelField("Terrain Height", fit.MinHeight.ToString("F2") + " .. "
-                + fit.MaxHeight.ToString("F2") + " m (spread " + (fit.MaxHeight - fit.MinHeight).ToString("F2") + " m)");
-            EditorGUILayout.LabelField("Capture Depth", fit.CaptureDepth.ToString("F2") + " m");
-
-            return true;
-        }
-
-        private TerrainFit CachedFit(Terrain terrain)
-        {
-            int hash = settings.TargetTexelSize.GetHashCode();
-            hash = hash * 397 ^ settings.Resolution;
-            hash = hash * 397 ^ settings.Centre.GetHashCode();
-            hash = hash * 397 ^ settings.AutoFit.GetHashCode();
-            hash = hash * 397 ^ settings.VolumeSize.GetHashCode();
-            hash = hash * 397 ^ targets.Count;
-
-            if (hash != fitHash)
-            {
-                fitCache.Clear();
-                fitHash = hash;
-            }
-            if (!fitCache.TryGetValue(terrain, out TerrainFit fit))
-            {
-                fit = DeformableSnowSetup.GetPlacement(terrain, settings, targets.Count > 1);
-                fitCache.Add(terrain, fit);
-            }
-            return fit;
-        }
-
         private void DrawAppearance()
         {
             if (material == null)
@@ -456,41 +397,6 @@ namespace Studios57.DeformableSnow.Editor
                 EditorGUILayout.Space();
                 EditorGUILayout.HelpBox(appearanceStatus, MessageType.None);
             }
-        }
-
-        private void DrawValidate()
-        {
-            if (!Application.isPlaying)
-            {
-                EditorGUILayout.HelpBox("Enter Play Mode, let the rig walk for a few seconds, "
-                    + "then validate. The heightfield only exists while playing.", MessageType.Info);
-            }
-
-            using (new EditorGUI.DisabledScope(!Application.isPlaying))
-            {
-                if (GUILayout.Button("Validate Tracking", GUILayout.Height(28)))
-                {
-                    DeformableSnowValidator.Report report = DeformableSnowValidator.Run();
-                    validationText = report.Text;
-                    SetStatus(report.Tracking && report.DiscretePrints
-                        ? "Tracking and prints are correct."
-                        : "See the report below.", report.Tracking && report.DiscretePrints
-                        ? MessageType.Info : MessageType.Warning);
-                }
-            }
-
-            if (!string.IsNullOrEmpty(status))
-            {
-                EditorGUILayout.Space();
-                EditorGUILayout.HelpBox(status, statusType);
-            }
-
-            if (string.IsNullOrEmpty(validationText))
-                return;
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Report", EditorStyles.boldLabel);
-            EditorGUILayout.TextArea(validationText, GUILayout.MinHeight(280));
         }
 
         private static string MaterialPathHint()

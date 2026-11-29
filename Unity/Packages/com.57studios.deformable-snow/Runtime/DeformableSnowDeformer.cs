@@ -5,21 +5,21 @@ namespace Studios57.DeformableSnow
 {
     /// <summary>
     /// Marks a shape as allowed to press into snow. The volume captures the configured
-    /// footprint box or the enabled renderers below this object.
+    /// collider shape or the enabled renderers below this object.
     /// Put this only on the parts that should leave prints (feet, props), never on a whole
     /// character, or the ankle slab will record the torso as well.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class DeformableSnowDeformer : MonoBehaviour
     {
-        [Tooltip("Optional box shape for snow capture. Its physics state does not affect the footprint.")]
-        [SerializeField] private BoxCollider footprint;
+        [Tooltip("Optional collider shape for snow capture. Its physics state does not affect the footprint.")]
+        [SerializeField] private Collider footprint;
         private readonly List<Renderer> renderers = new List<Renderer>();
 
-        public BoxCollider Footprint => footprint;
+        public Collider Footprint => footprint;
         public IReadOnlyList<Renderer> Renderers => renderers;
 
-        public void SetFootprint(BoxCollider shape)
+        public void SetFootprint(Collider shape)
         {
             footprint = shape;
             Refresh();

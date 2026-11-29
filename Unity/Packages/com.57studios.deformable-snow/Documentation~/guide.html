@@ -506,34 +506,29 @@ footer{
 
     <section id="start">
       <h2>Quick start</h2>
-      <p class="statement">Open every scene that contains a <strong>Unity Terrain</strong>. Setup fits a separate deformation volume to each terrain you assign, so you never type a dimension the terrain could work out for you.</p>
+      <p class="statement">Set up the renderer once. The snow layer is a URP renderer feature, not a scene object, and it covers terrain and ordinary meshes alike.</p>
 
       <ol class="steps">
         <li>
-          <p>Open <strong>57Studios → Deformable Snow Setup</strong>. To set up several scenes at once, open them additively in the Hierarchy.</p>
-          <p>The preview names each target scene and refuses a slot with no terrain, so a wrong scene cannot be modified silently.</p>
+          <p>Open <strong>57Studios → Deformable Snow Setup</strong>. The <strong>Setup</strong> tab resolves the URP asset and default renderer that are active for the current quality level, and shows both asset paths.</p>
         </li>
         <li>
-          <p>Expand <strong>Snow Terrains</strong> and add a slot for each terrain. With every slot empty, setup uses the active scene's main terrain.</p>
-          <p>Check the preview for each terrain. It lists the scene, volume size, texel size, and capture depth. With <strong>Fit to Terrain</strong> on, a preferred centre outside a terrain uses that terrain's midpoint.</p>
+          <p>Set <strong>Exclusion Layers</strong> to the layers that must stay clear of snow, usually characters and props. Leave <strong>Use Exclusion Mask</strong> on unless you want every visible surface painted.</p>
         </li>
         <li>
-          <p>Press <strong>Set Up Rig</strong>.</p>
-          <p>This builds a volume and test walker for each assigned terrain. Setup replaces the rig in each target scene. Include every terrain you want in those scenes when rebuilding. One <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the setup.</p>
-          <p><strong>Save target scenes</strong> saves the target scenes that already have files, including their pending edits. <strong>Clear Rig in Active Scene</strong> removes the rig from the active scene.</p>
-        </li>
-        <li>
-          <p>Enable the renderer feature.</p>
-          <p>Open your active <strong>Renderer asset</strong> (for example <code>Mobile_Renderer</code>) and tick <strong>Deformable Snow Layer</strong> in the Renderer Features list. The feature lives in the renderer, not the scene, so setup cannot create it for you.</p>
+          <p>Press <strong>Set Up Renderer</strong>.</p>
+          <p>Setup adds the <strong>Deformable Snow Layer</strong> feature to the active renderer, assigns the shared appearance material, and enables the camera depth texture the pass reads. It creates no volume and no scene object. Run it again later with <strong>Update Renderer Setup</strong>; the operation is idempotent.</p>
+          <p><strong>Save renderer assets</strong> saves the renderer and pipeline assets. Turn it off to inspect the change first. <strong>Remove Deformable Snow Layer</strong> takes the feature back off the renderer and leaves the shared material in place.</p>
+          <p>Only the renderer used by the current quality level is configured. If another quality level uses a different URP asset or renderer, switch to it and run setup again.</p>
         </li>
         <li>
           <p>Press Play.</p>
-          <p>Each test walker leaves prints in its volume. Press <kbd>F1</kbd> to inspect the nearest debug heightfield, or use the <strong>Validate</strong> tab to check the loaded volumes.</p>
+          <p>Base snow covers eligible surfaces immediately. Add a <strong>Deformable Snow Volume</strong> where characters walk, or enable <strong>Add Following Snow Volume</strong> in the <strong>Characters</strong> tab so a player carries one between terrain and roads.</p>
         </li>
       </ol>
 
       <div class="note plain">
-        <p>The feature ships disabled. If you see no snow at all after setup, this is almost always why — see <a href="#problems">Troubleshooting</a>.</p>
+        <p>If you see no snow at all, run <strong>Set Up Renderer</strong> and confirm the active renderer now lists <strong>Deformable Snow Layer</strong>. See <a href="#problems">Troubleshooting</a>.</p>
       </div>
     </section>
 
@@ -543,12 +538,12 @@ footer{
 
       <h3>Three pieces</h3>
       <ul>
-        <li><strong>Each volume</strong> is a box over part of a terrain. It owns its heightfield and unloads with that terrain's scene. All visible loaded volumes contribute to the same camera view. A reloaded scene starts with fresh heightfields.</li>
-        <li><strong>Deformers</strong> are the objects allowed to press into the snow. A deformer captures its assigned footprint box or the renderers beneath it.</li>
-        <li><strong>The screen-space layer</strong> draws the snow. It reads the depth buffer, not a mesh, so it covers the whole terrain without owning any geometry.</li>
+        <li><strong>Each volume</strong> is a box over part of the scene. It owns its heightfield and unloads with that volume's scene. All visible loaded volumes contribute to the same camera view. A reloaded scene starts with fresh heightfields.</li>
+        <li><strong>Deformers</strong> are the objects allowed to press into the snow. A deformer captures its assigned footprint collider or the renderers beneath it.</li>
+        <li><strong>The screen-space layer</strong> draws the snow. It reads the depth buffer, not a mesh, so it covers the whole view without owning any geometry.</li>
       </ul>
 
-      <p>Each volume draws its deformers’ footprint boxes and renderer shapes into a thin slab above the ground. Capture rejects geometry above the contact band, blurs the remaining mask, and accumulates it into the heightfield. Refill gradually fades the prints.</p>
+      <p>Each volume draws its deformers’ footprint colliders and renderer shapes into a thin slab above the ground. Capture rejects geometry above the contact band, blurs the remaining mask, and accumulates it into the heightfield. Refill gradually fades the prints.</p>
 
       <pre><code><span class="tok-com">// per frame, entirely on the GPU</span>
 capture   <span class="tok-com">// deformers -> thin orthographic mask</span>
@@ -567,18 +562,18 @@ refill    <span class="tok-com">// height -= refillRate * dt</span></code></pre>
 
     <section id="prints">
       <h2>Making things leave prints</h2>
-      <p class="statement">Deformation is driven by <strong>shapes</strong>, not physics. Use a footprint box on a bone; use renderers on objects.</p>
+      <p class="statement">Deformation is driven by <strong>shapes</strong>, not physics. Assign a box, sphere, capsule, character, wheel, or mesh collider on a bone; use renderers on objects.</p>
 
       <h3>Character footsteps</h3>
       <ol>
         <li>Open <strong>57Studios → Deformable Snow Setup → Characters</strong> and click <strong>Add Character</strong> for each character prefab. For an imported model, assign a prefab variant.</li>
         <li>Assign the <strong>Character Prefab</strong> and use the searchable <strong>Foot Bones</strong> pickers to select its left and right foot bones. Use <strong>Add Foot Bone</strong> for extra feet.</li>
-        <li>Exit Prefab Mode for the target prefab, then click <strong>Add Footprints to Prefabs</strong>. The tool saves a child with a <code>BoxCollider</code> and <code>DeformableSnowDeformer</code> under each selected bone. In Prefab Mode, adjust the box centre and size to fit the sole. Physics is disabled on the generated box.</li>
+        <li>Exit Prefab Mode for the target prefab, then click <strong>Add Footprints to Prefabs</strong>. The tool saves a child with a <code>BoxCollider</code> and <code>DeformableSnowDeformer</code> under each selected bone. In Prefab Mode, adjust the box centre and size to fit the sole. Physics is disabled on the generated box. Replace or resize it with another collider type when a box does not fit the foot.</li>
       </ol>
-      <p>Footsteps appear within a snow deformation volume when the box reaches the terrain's contact band. Running setup again adds missing footprints and keeps your existing box settings.</p>
+      <p>Footsteps appear within a snow deformation volume when the footprint reaches the contact band. Running setup again adds missing footprints and keeps your existing footprint settings.</p>
       <p>For a player who should leave prints across terrain and roads, enable <strong>Add Following Snow Volume</strong> before applying the prefab setup. Set <strong>Ground Layers</strong> on the resulting <code>DeformableSnowFollower</code> to the layers used by the ground and road colliders. The moving volume is 16 m wide and retains prints while they stay within that window.</p>
       <h3>Other objects</h3>
-      <p>To make an object press into the snow, add a <code>DeformableSnowDeformer</code> component to it or to a parent. Every enabled renderer beneath that object is captured automatically when the deformer has no assigned footprint box.</p>
+      <p>To make an object press into the snow, add a <code>DeformableSnowDeformer</code> component to it or to a parent. Every enabled renderer beneath that object is captured automatically when the deformer has no assigned footprint collider.</p>
 
       <pre><code><span class="tok-com">// anywhere in your gameplay code</span>
 <span class="tok-type">var</span> boot = GameObject.Find(<span class="tok-str">"Boot L"</span>);
@@ -590,7 +585,7 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
         <table class="data">
           <thead><tr><th>Requirement</th><th>Why</th></tr></thead>
           <tbody>
-            <tr><td>An assigned footprint box or an enabled <code>Renderer</code></td><td>Either supplies the shape drawn into the capture mask.</td></tr>
+            <tr><td>An assigned footprint collider or an enabled <code>Renderer</code></td><td>Either supplies the shape drawn into the capture mask. Box, sphere, capsule, character, wheel, and mesh colliders keep their shape; other enabled collider types use their world bounds.</td></tr>
             <tr><td>A <code>DeformableSnowDeformer</code></td><td>Opts the object in. Nothing is captured by default.</td></tr>
             <tr><td>Inside the volume bounds</td><td>The volume only captures within its own box.</td></tr>
             <tr><td>Within <code>contactBand</code> of the ground</td><td>Keeps a lifted foot, or a torso, from writing.</td></tr>
@@ -598,14 +593,14 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
         </table>
       </div>
 
-      <p>To use a box on a custom deformer, assign it in <strong>Footprint</strong>. The snow capture uses its dimensions even when the collider’s physics is disabled.</p>
+      <p>To use a collider on a custom deformer, assign it in <strong>Footprint</strong>. For the known collider types, the capture uses the shape even when the collider’s physics is disabled.</p>
 
       <div class="note warn">
-        <p><strong>A collider alone changes nothing.</strong> The capture uses a <code>Renderer</code> or an explicitly assigned footprint box. Physics, collision events, and <code>Rigidbody</code> have no effect. The setup tool strips the primitive colliders from its test rig for exactly that reason.</p>
+        <p><strong>A collider alone changes nothing.</strong> The capture uses a <code>Renderer</code> or an explicitly assigned footprint collider. Physics, collision events, and <code>Rigidbody</code> have no effect.</p>
       </div>
 
       <h3>Put it on the foot, not the character</h3>
-      <p>Captured geometry is flattened into a silhouette. A whole-character deformer records shoulders and head as well as feet when they enter the contact band. Put renderer-based deformers on feet, hooves, props, and dragged objects instead. A footprint box on a bone is the exception: it is a deliberate shape.</p>
+      <p>Captured geometry is flattened into a silhouette. A whole-character deformer records shoulders and head as well as feet when they enter the contact band. Put renderer-based deformers on feet, hooves, props, and dragged objects instead. A footprint collider on a bone is the exception: it is a deliberate shape.</p>
 
       <h3>Refreshing after changes</h3>
       <p>The renderer list is built once on enable. If you add, remove, or re-parent children at runtime, call <code>Refresh()</code>:</p>
@@ -666,7 +661,7 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
       </div>
 
       <h3>DeformableSnowVolume</h3>
-      <p>Owns the heightfield and the capture pipeline. Setup creates one; you only add your own for a second snow region.</p>
+      <p>Owns the heightfield and the capture pipeline. Add one where a scene needs footprints; base snow coverage does not require a volume.</p>
 
       <div class="api-entry">
         <p class="sig">public void Configure(Vector2 size, float surfaceY, float depth,
@@ -688,7 +683,7 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
 
       <div class="api-entry">
         <p class="sig">public void SetTerrain(Terrain targetTerrain)</p>
-        <p>Binds the terrain used to reject lifted geometry. Setup calls this with the terrain you slotted; it only needs calling directly if you build a volume yourself.</p>
+        <p>Binds the terrain used to reject lifted geometry. It is optional: a volume still captures without a terrain, but then it cannot tell a lifted foot from a planted one. Call it when you build a volume yourself.</p>
       </div>
 
       <div class="api-entry">
@@ -717,9 +712,9 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
       <p>A marker component. Add it to anything that should press into snow.</p>
 
       <div class="api-entry">
-        <p class="sig">public BoxCollider Footprint { get; }
-public void SetFootprint(BoxCollider shape)</p>
-        <p>Reads or sets the box drawn into the capture mask. The capture uses its transform, centre, and size. Pass <code>null</code> to resume capturing renderers.</p>
+        <p class="sig">public Collider Footprint { get; }
+public void SetFootprint(Collider shape)</p>
+        <p>Reads or sets the collider drawn into the capture mask. Box, sphere, capsule, character, wheel, and mesh colliders keep their shape. Other collider types fall back to their world bounds, so any enabled collider works. Pass <code>null</code> to resume capturing renderers.</p>
       </div>
 
       <div class="api-entry">
@@ -729,7 +724,7 @@ public void SetFootprint(BoxCollider shape)</p>
 
       <div class="api-entry">
         <p class="sig">public IReadOnlyList&lt;Renderer&gt; Renderers { get; }</p>
-        <p>The renderers this deformer contributes when its footprint box is unassigned.</p>
+        <p>The renderers this deformer contributes when its footprint collider is unassigned.</p>
       </div>
 
       <h3>DeformableSnowDebugView</h3>
@@ -749,7 +744,7 @@ public int Mode { get; set; }</p>
 
       <h3>Testing utilities</h3>
       <div class="note plain">
-        <p><code>SnowTestWalker</code>, <code>SnowPerfProbe</code> and the <code>Editor</code> assembly exist to validate the feature. They are not runtime API and should not ship in a build.</p>
+        <p><code>SnowPerfProbe</code> and the <code>Editor</code> assembly exist to validate the feature. They are not runtime API and should not ship in a build.</p>
       </div>
     </section>
 
@@ -795,11 +790,11 @@ public int Mode { get; set; }</p>
       <p>Press <kbd>F1</kbd> to show the heightfield, <kbd>F2</kbd> to cycle between the accumulated compression, the raw capture mask, and the derived normal.</p>
       <p>If the raw capture shows a foot but the heightfield does not, the problem is in accumulation. If neither shows a foot, the problem is in what is being captured.</p>
 
-      <h3>The validator</h3>
-      <p>The Setup window's <strong>Validate</strong> tab correlates the trail against the test rig's patrol line while in Play Mode. It reports whether prints follow the feet and whether individual prints are still separable.</p>
+      <h3>Checking a trail</h3>
+      <p>There is no longer a built-in validator tab. Compare the trail against the path the character actually walked: the overlay shows the world-space heightfield, so a mirrored or offset trail is visible against the scene.</p>
 
       <div class="note">
-        <p>Correlation, not peak height, is the check that matters. A mirrored heightfield still reports a full-height peak, plausible coverage and a correct refill curve — only comparing the trail's direction against the rig catches it.</p>
+        <p>Correlation, not peak height, is the check that matters. A mirrored heightfield still reports a full-height peak, plausible coverage and a correct refill curve — only comparing the trail against the walked path catches it.</p>
       </div>
 
       <h3>Measuring cost</h3>
@@ -832,7 +827,7 @@ public int Mode { get; set; }</p>
       <h2>Troubleshooting</h2>
 
       <h3>No snow at all</h3>
-      <p>The renderer feature is inactive. Open the Renderer asset used by the camera and tick <strong>Deformable Snow Layer</strong>. This is the cause almost every time — the feature ships off, and setup cannot enable it because it lives in the renderer rather than the scene.</p>
+      <p>The active renderer has no snow feature, or the feature is inactive. Open <strong>57Studios → Deformable Snow Setup</strong> and press <strong>Set Up Renderer</strong>, then confirm the active renderer asset lists <strong>Deformable Snow Layer</strong> and that it is ticked.</p>
 
       <h3>Snow looks faceted or low-poly</h3>
       <p>The layer is falling back to per-triangle normals, which means the depth-normals prepass did not run or your terrain shader has no <code>DepthNormals</code> pass. Stock <code>TerrainLit</code> is fine. If you use a custom terrain shader, add the pass.</p>
@@ -841,13 +836,13 @@ public int Mode { get; set; }</p>
       <p>Set the feature's <em>Exclusion Layers</em> to include your character and prop layers. Anything on those layers is left unpainted.</p>
 
       <h3>Prints appear, but not under the feet</h3>
-      <p>For a character prefab, check the selected bones and adjust the box centre under each sole. If the whole trail is mirrored around the volume centre, check <code>SetCaptureFlip</code> and verify with the <strong>Validate</strong> tab — a mirrored trail still looks like a trail.</p>
+      <p>For a character prefab, check the selected bones and adjust the box centre under each sole. If the whole trail is mirrored around the volume centre, check <code>SetCaptureFlip</code> against the path the character actually walked — a mirrored trail still looks like a trail.</p>
 
       <h3>Prints merge into one continuous rail</h3>
       <p>The swinging foot is still inside the contact band, so it writes while it travels. Lower <code>Contact Band</code>, or raise the gait's step lift above it with margin.</p>
 
       <h3>Prints never appear</h3>
-      <p>Work down this list: an enabled deformer, an assigned footprint box or an enabled renderer, inside a loaded volume, inside the contact band. If you added children after Play started, call <code>Refresh()</code>. Press <kbd>F1</kbd>, then <kbd>F2</kbd> for the raw capture mask — an empty mask means nothing is being captured.</p>
+      <p>Work down this list: an enabled deformer, an assigned footprint collider or an enabled renderer, inside a loaded volume, inside the contact band. If you added children after Play started, call <code>Refresh()</code>. Press <kbd>F1</kbd>, then <kbd>F2</kbd> for the raw capture mask — an empty mask means nothing is being captured.</p>
 
       <h3>Snow vanishes when you look away</h3>
       <p>The scene view and game view use separate cameras. The layer draws in both by default; if one is missing snow, check <em>Inject In Scene View</em> on the feature.</p>

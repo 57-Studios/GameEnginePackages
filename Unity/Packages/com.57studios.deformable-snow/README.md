@@ -41,7 +41,7 @@ Packages/com.57studios.deformable-snow/
     DEVELOPMENT.md          # Living handoff record and decisions
   Runtime/
     DeformableSnowVolume.cs       # Capture -> blur -> accumulate/refill, owns every GPU resource
-    DeformableSnowDeformer.cs     # Registers footprint boxes and renderer-based deformers
+    DeformableSnowDeformer.cs     # Registers collider-based and renderer-based deformers
     DeformableSnowFollower.cs     # Creates a player-following volume in Play Mode
     DeformableSnowSystem.cs       # Volume/deformer registry
     DeformableSnowLayerFeature.cs # Screen-space snow pass, registered in the renderer assets
@@ -54,21 +54,20 @@ Packages/com.57studios.deformable-snow/
     Resources/DeformableSnowCapture.shader
   Materials/                    # PackedSlush.mat - the single source of truth for appearance
   Editor/                       # 57Studios -> Deformable Snow Setup window
-    DeformableSnowSetupWindow.cs   # Setup / Appearance / Validate / Characters tabs
-    DeformableSnowSetup.cs         # Undoable rig build and clear
+    DeformableSnowSetupWindow.cs   # Setup / Appearance / Characters tabs
+    DeformableSnowSetup.cs         # Installs the renderer feature and owns material defaults
     DeformableSnowCharacterSetup.cs # Adds footprint boxes and deformers to character prefabs
-    DeformableSnowValidator.cs     # Play-Mode tracking and gait checks
   Tests/
-    Editor/                     # EditMode coverage for the setup path
-    PlayMode/                   # Editor-only walker and performance probe; must not ship
+    Editor/                     # EditMode coverage for the renderer setup path
+    PlayMode/                   # Editor-only performance probe; must not ship
 ```
 
 ## Runtime contract (as built)
 
-- **Volume** — Each scene-local volume owns a heightfield for an axis-aligned XZ footprint and a vertical capture slab. At 1024², an 8 m volume gives about 7.8 mm per texel. Unloading the scene releases its volumes. Reloading starts with fresh heightfields.
-- **Deformers** — `DeformableSnowDeformer` captures its assigned `BoxCollider` shape or the enabled renderers below it. Put renderer-based deformers on the specific parts that should leave prints, such as a boot or a prop.
+- **Volume** — Each scene-local volume owns a heightfield for an axis-aligned XZ footprint and a vertical capture slab. At 1024², an 8 m volume gives about 7.8 mm per texel. Unloading the scene releases its volumes. Reloading starts with fresh heightfields. A volume can sit on terrain, a mesh road, or any other scene geometry.
+- **Deformers** — `DeformableSnowDeformer` captures its assigned `Collider` shape or the enabled renderers below it. Box, sphere, capsule, character, wheel, and mesh colliders keep their shape; unknown enabled collider types fall back to their world bounds. Put renderer-based deformers on the specific parts that should leave prints, such as a boot or a prop.
 - **Per frame:** render deformers into a thin orthographic R8 slab (`ZTest Always`, no depth), separable 9-tap blur, then `height = saturate(height + contact × gain × dt) − refill × dt`. Nothing is read back to the CPU.
-- **Capture matrices:** the view needs `Matrix4x4.Scale(1, 1, -1)`, the ortho is X-mirrored, and the projection goes through `GL.GetGPUProjectionMatrix`. Omitting any one gives an empty or clipped capture. The basis mirror and the render-into-texture Y flip cancel on X but **not** on Y, so the raw mask still arrives mirrored in texture V (world Z); `captureFlipY` corrects it inside the blur kernel. A mirrored heightfield passes every single-value check, so verify it by correlating the trail against the authored patrol (`DeformableSnowValidator`), never by peak height alone.
+- **Capture matrices:** the view needs `Matrix4x4.Scale(1, 1, -1)`, the ortho is X-mirrored, and the projection goes through `GL.GetGPUProjectionMatrix`. Omitting any one gives an empty or clipped capture. The basis mirror and the render-into-texture Y flip cancel on X but **not** on Y, so the raw mask still arrives mirrored in texture V (world Z); `captureFlipY` corrects it inside the blur kernel. A mirrored heightfield passes every single-value check, so verify it by correlating the trail against the path the deformer actually walked, never by peak height alone.
 - **Coverage:** a screen-space pass at `AfterRenderingOpaques` shades the existing depth buffer. Normals come from the depth-normals prepass, because that carries the interpolated vertex normal; a per-triangle derivative normal facets visibly on a low-poly terrain.
 - **Cost** — The single-volume benchmark measured 0.07–0.10 ms GPU for the compute chain at 1920 × 1080. The composite has a separate cost. Each 1024² volume uses 11 MiB for its core textures (3 × R8 and 2 × RFloat).
 
@@ -76,30 +75,32 @@ Packages/com.57studios.deformable-snow/
 
 Open **57Studios → Deformable Snow Setup** and use the **Setup** tab.
 
-1. Open the terrain scenes additively and expand **Snow Terrains**. Assign each terrain you want to set up. With every slot empty, setup uses the active scene’s main terrain.
-2. Review each terrain’s placement preview and click **Set Up Rig**. This builds one volume and test walker per terrain. Include every terrain you want in each target scene because setup replaces that scene’s rig. One `Ctrl+Z` undoes the build.
-3. Enable **Deformable Snow Layer** in the active Renderer asset.
-4. Enter Play Mode and use the **Validate** tab to check the loaded test rigs.
+1. The tab resolves the URP asset and default renderer that are active for the current quality level. It shows both asset paths so you can confirm the target.
+2. Set **Exclusion Layers** to the layers that must stay clear of snow, usually characters and props. Leave **Use Exclusion Mask** on unless you want every visible surface painted.
+3. Click **Set Up Renderer** (or **Update Renderer Setup** when the feature is already installed). Setup adds the **Deformable Snow Layer** feature to the active renderer, assigns the shared appearance material, and enables the camera depth texture the pass reads. It does not create a volume or any scene object.
+4. Enter Play Mode. Base snow covers eligible surfaces immediately. Add a **Deformable Snow Volume** where you need footprints, or use the **Characters** tab to add a following volume to a player prefab.
 
-### What the terrain decides
+Setup edits the renderer asset, not the scene. Turn **Save renderer assets** off to inspect the change before saving. **Remove Deformable Snow Layer** takes the feature back off the active renderer; the shared material stays.
 
-With **Fit to Terrain** on, the terrain drives the dimensions rather than hand-typed numbers:
+Only the renderer used by the current quality level is configured. If another quality level uses a different URP asset or renderer, switch to it and run setup again.
 
-| Derived | From |
-|---|---|
-| Volume centre | The slotted terrain's middle, unless the current centre already lies on it |
-| Volume size | `Target Texel × Resolution` — the texel size is the real constraint, because a print is only resolvable if it spans several |
-| Surface height, capture depth | Sampled from the terrain's height spread across the footprint, plus the slab margin |
+### Volumes and footprints
 
-At the default 8 mm texel and 1024², this reproduces the validated 8 m volume. Raising the texel size grows the volume. A volume that would hang off the edge of a small terrain is refused, with the terrain's size in the message.
+Snow is a screen-space pass over the depth buffer, so it covers the whole view without a mesh. A **Deformable Snow Volume** is a separate, optional box that owns a heightfield for prints and trails. Place one where characters walk, or enable **Add Following Snow Volume** in the **Characters** tab so a player carries it between terrain and roads.
 
-**Appearance** edits the shared `PackedSlush.mat` material. **Clear Rig in Active Scene** removes the rig from the active scene.
+The volume does not need its terrain assigned. When no terrain is bound it still captures; binding one lets it reject geometry that is above the local ground.
+
+**Appearance** edits the shared `PackedSlush.mat` material.
+
+### Legacy scene rigs
+
+Older versions built a volume, test walker, and debug view from the **Snow Terrains** list. That list and the **Set Up Rig** / **Clear Rig** buttons are gone. Remove any leftover `DeformableSnow` root from a scene by hand, or keep it as a test volume; it is no longer created by setup.
 
 ### Character footsteps
 
 Open **Characters**, click **Add Character**, and assign a prefab asset. Use a prefab variant for an imported model. Pick the left and right foot bones from the searchable lists, then click **Add Footprints to Prefabs**. Use **Add Foot Bone** for extra feet.
 
-Setup saves a child with a `BoxCollider` and `DeformableSnowDeformer` under each selected bone. The box supplies the capture shape with physics disabled by default. Adjust its centre and size in Prefab Mode to fit the sole. Running setup again adds missing footprints and preserves existing boxes.
+Setup saves a child with a `BoxCollider` and `DeformableSnowDeformer` under each selected bone. The box supplies the capture shape with physics disabled by default. Adjust its centre and size in Prefab Mode to fit the sole, or replace it with a sphere, capsule, character, wheel, or mesh collider if that fits the foot better. Running setup again adds missing footprints and preserves existing ones.
 
 ### Moving volume for the player
 
@@ -109,8 +110,8 @@ The player gets a 16 m deformation volume in Play Mode. Prints stay at their wor
 
 ## Using it in Play Mode
 
-1. Enter Play Mode in the benchmark scene.
-2. Move a configured character or deformer through a snow volume, or watch the generated test walker.
+1. Enter Play Mode in a scene whose renderer has the snow layer installed.
+2. Base snow covers eligible surfaces. Move a configured character or deformer through a **Deformable Snow Volume** to leave prints.
 3. Press **F1** to show the debug overlay, **F2** to cycle height / raw capture / derived normal.
 4. The overlay prints resolution, footprint, and snow depth.
 

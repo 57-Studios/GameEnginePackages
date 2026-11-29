@@ -167,7 +167,7 @@ Status: **in progress 2026-11-19.** Steps 1–4 are working in Play Mode: the di
 
 ### Phase 5 — Authoring, persistence, and polish
 
-- Snow volume authoring window and scene gizmos. **Window done 2026-11-19** — `57Studios → Deformable Snow Setup` with Setup / Appearance / Validate tabs; gizmos still open.
+- Snow volume authoring window and scene gizmos. **Window done 2026-11-19; updated 2026-11-28** — `57Studios → Deformable Snow Setup` now has Setup / Appearance / Characters tabs, with Setup installing the renderer feature. Scene gizmos remain open.
 - Baked base height for static props and drifts.
 - Optional persistence across saves via checkpoint readback.
 - Footstep audio/debris hooks and gameplay query API.

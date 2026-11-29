@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
-using Studios57.DeformableSnow.Testing;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Studios57.DeformableSnow.Editor
 {
@@ -16,70 +14,47 @@ namespace Studios57.DeformableSnow.Editor
     [Serializable]
     public sealed class DeformableSnowSetupSettings
     {
-        /// <summary>Terrain the snow sits on. When set, the dimensions are fitted to it.</summary>
-        public Terrain Terrain;
+        /// <summary>Objects on these layers are never painted with snow. Characters and props belong here.</summary>
+        public LayerMask ExclusionLayers;
 
-        /// <summary>Explicit terrain selection. Each gets a volume in its own scene.</summary>
-        public Terrain[] Terrains = Array.Empty<Terrain>();
+        /// <summary>Draw the exclusion mask. Turn off to confirm the mask is what keeps objects clear.</summary>
+        public bool UseExclusionMask = true;
 
-        /// <summary>Derive centre, size and depth from the terrain instead of using the literals below.</summary>
-        public bool AutoFit = true;
+        /// <summary>Run the snow composite in the Scene view as well as the Game view.</summary>
+        public bool InjectInSceneView = true;
 
-        /// <summary>
-        /// Target world size of one heightfield texel. This is the real constraint on footprint:
-        /// a footprint must span several texels to resolve, so the volume extent follows from
-        /// this and the resolution rather than being an arbitrary number.
-        ///
-        /// 8 mm at 1024 reproduces the validated 8 m volume (7.8 mm per texel) exactly.
-        /// </summary>
-        public float TargetTexelSize = 0.008f;
-
-        public Vector2 Centre = new Vector2(118f, 192f);
-        public float VolumeSize = 8f;
-        public int Resolution = 1024;
-        public float SnowDepth = 0.06f;
-        public float ContactGain = 2.5f;
-        public float RefillPerSecond = 0.02f;
-        public float ContactBand = 0.06f;
-
-        public float PatrolHalfLength = 3.4f;
-        public float PatrolHalfWidth = 1.2f;
-        public float WalkSpeed = 1.1f;
-        public float StepFrequency = 1.8f;
-        public float StepLength = 0.3f;
-        public float StepLift = 0.14f;
-        public float LiftSharpness = 0.4f;
-        public float GroundClearance = 0.02f;
-
+        /// <summary>Rewrite the appearance material to the shipped defaults.</summary>
         public bool ResetAppearance;
-        public bool SaveScene = true;
-    }
 
-    /// <summary>Everything derived from a terrain, so the window can show it before building.</summary>
-    public struct TerrainFit
-    {
-        public Vector2 Centre;
-        public float VolumeSize;
-        public float MinHeight;
-        public float MaxHeight;
-        public float SurfaceHeight;
-        public float CaptureDepth;
-        public float TexelSize;
-        public string Warning;
-        public bool Valid;
+        /// <summary>Save the renderer and pipeline assets after they are changed.</summary>
+        public bool SaveAssets = true;
     }
 
     /// <summary>
-    /// Builds and clears scene-local DeformableSnow rigs. All scene mutation lives here
-    /// so the window stays presentation-only and the EditMode tests can drive the same path.
+    /// Configures the URP renderer that draws Deformable Snow. The layer is a renderer
+    /// feature, not a scene object, so there is nothing to place in the scene: setup finds
+    /// the active URP asset, adds the feature to its default renderer, assigns the appearance
+    /// material, and enables the camera depth texture the pass reads.
+    ///
+    /// All asset mutation lives here so the window stays presentation-only and the EditMode
+    /// tests can drive the same path.
     /// </summary>
     public static class DeformableSnowSetup
     {
-        public const string RootName = "DeformableSnow";
         private const string MaterialRelativePath = "Materials/PackedSlush.mat";
         private const string AssetsMaterialPath = "Assets/57Studios/DeformableSnow/" + MaterialRelativePath;
         private const string SurfaceShaderName = "57Studios/DeformableSnow/Layer";
-        private const string UndoLabel = "Set up DeformableSnow";
+        private const string UndoLabel = "Set up Deformable Snow Renderer";
+        internal const string FeatureName = "Deformable Snow Layer";
+
+        private const string RendererFeaturesProperty = "m_RendererFeatures";
+        private const string RendererFeatureMapProperty = "m_RendererFeatureMap";
+        private const string DefaultRendererIndexProperty = "m_DefaultRendererIndex";
+        private const string AppearanceMaterialProperty = "appearanceMaterial";
+        private const string ExclusionLayersProperty = "exclusionLayers";
+        private const string UseExclusionMaskProperty = "useExclusionMask";
+        private const string InjectInSceneViewProperty = "injectInSceneView";
+        private const string ActiveProperty = "m_Active";
 
         /// <summary>Matches the shader properties written by the old Phase2Setup script.</summary>
         public static readonly Color DefaultSnowColour = new Color(0.62f, 0.68f, 0.76f, 1f);
@@ -107,441 +82,351 @@ namespace Studios57.DeformableSnow.Editor
             System.IO.Path.GetDirectoryName(MaterialAssetPath)?.Replace('\\', '/');
 
         /// <summary>
-        /// Same predicate every other path in the feature uses: an unparented Terrain with
-        /// real data that is large enough to be the scene's main terrain.
+        /// Resolves the URP asset driving the active quality level and the default renderer
+        /// inside it. Returns a human-readable reason when setup cannot run.
         /// </summary>
-        public static Terrain FindMainTerrain(Scene scene)
+        public static string CheckActiveRenderer(out UniversalRenderPipelineAsset pipeline,
+            out ScriptableRendererData renderer)
         {
-            if (!scene.IsValid())
-                return null;
+            RenderPipelineAsset active = GraphicsSettings.currentRenderPipeline;
+            pipeline = active as UniversalRenderPipelineAsset;
+            renderer = null;
 
-            Terrain best = null;
-            float bestArea = 0f;
-            foreach (Terrain candidate in UnityEngine.Object.FindObjectsByType<Terrain>(FindObjectsSortMode.None))
-            {
-                if (candidate == null || candidate.terrainData == null)
-                    continue;
-                if (candidate.transform.parent != null)
-                    continue;
-                if (candidate.gameObject.scene != scene)
-                    continue;
+            if (active == null)
+                return "No Scriptable Render Pipeline is active. Assign a URP asset in "
+                    + "Project Settings > Graphics and Quality.";
+            if (pipeline == null)
+                return "The active pipeline is " + active.GetType().Name
+                    + ". Deformable Snow requires URP.";
 
-                Vector3 size = candidate.terrainData.size;
-                if (size.x <= 100f)
-                    continue;
-                float area = size.x * size.z;
-                if (area > bestArea)
-                {
-                    bestArea = area;
-                    best = candidate;
-                }
-            }
-            return best;
+            return ResolveDefaultRenderer(pipeline, out renderer);
         }
 
-        /// <summary>Human-readable reason setup cannot run, or null when it can.</summary>
-        public static string CheckScene(Scene scene, out Terrain terrain)
+        private static string ResolveDefaultRenderer(UniversalRenderPipelineAsset pipeline,
+            out ScriptableRendererData renderer)
         {
-            terrain = FindMainTerrain(scene);
-            if (!scene.IsValid())
-                return "No valid scene is open.";
-            if (terrain == null)
-                return "This scene has no main Terrain (unparented, at least 100 m wide). "
-                    + "Open a scene with terrain and run setup there.";
-            if (Shader.Find(SurfaceShaderName) == null)
-                return "The surface shader '" + SurfaceShaderName + "' is not available. Recompile first.";
-            return null;
-        }
+            renderer = null;
+            var serialized = new SerializedObject(pipeline);
+            SerializedProperty indexProperty = serialized.FindProperty(DefaultRendererIndexProperty);
+            int index = indexProperty != null ? indexProperty.intValue : 0;
 
-        internal static string ResolveTerrains(DeformableSnowSetupSettings settings, Scene fallbackScene,
-            List<Terrain> targets)
-        {
-            targets.Clear();
-            if (settings.Terrains != null)
-            {
-                foreach (Terrain terrain in settings.Terrains)
-                {
-                    if (terrain != null && !targets.Contains(terrain))
-                        targets.Add(terrain);
-                }
-            }
+            var renderers = pipeline.rendererDataList;
+            if (renderers.Length == 0)
+                return "The active URP asset has no renderer data.";
 
-            if (targets.Count == 0 && settings.Terrain != null)
-                targets.Add(settings.Terrain);
+            if (index < 0 || index >= renderers.Length)
+                index = 0;
 
-            if (targets.Count == 0)
-            {
-                string problem = CheckScene(fallbackScene, out Terrain terrain);
-                if (problem != null)
-                    return problem;
-                targets.Add(terrain);
-            }
-
-            foreach (Terrain terrain in targets)
-            {
-                Scene scene = terrain.gameObject.scene;
-                if (!scene.IsValid() || !scene.isLoaded || EditorSceneManager.IsPreviewScene(scene))
-                    return "Choose a Terrain from a loaded scene: " + terrain.name + ".";
-                if (terrain.terrainData == null)
-                    return "The chosen Terrain has no TerrainData: " + terrain.name + ".";
-            }
-
-            return Shader.Find(SurfaceShaderName) == null
-                ? "The surface shader '" + SurfaceShaderName + "' is not available. Recompile first."
+            renderer = renderers[index];
+            return renderer == null
+                ? "The active URP asset's default renderer is missing."
                 : null;
         }
 
-        /// <summary>
-        /// Resolves everything that should follow from the terrain rather than from a hand-typed
-        /// number: how big the volume is and how deep the capture slab must be.
-        ///
-        /// The footprint is derived from a target texel size, because that is the property that
-        /// actually matters: a footprint is only resolvable if it spans several heightfield
-        /// texels. A 3.9 cm texel (the old 40 m / 1024 config) makes a 14 cm foot span fewer
-        /// than four texels, which is why the approved 40 m volume was never workable at
-        /// footprint scale.
-        ///
-        /// The centre is only moved when it falls outside the terrain. Choosing a terrain should
-        /// change the dimensions, not silently relocate a site the user already validated.
-        /// </summary>
-        public static TerrainFit FitToTerrain(Terrain terrain, DeformableSnowSetupSettings settings)
-            => FitToTerrain(terrain, settings, true, true);
+        /// <summary>True when the active renderer already owns a Deformable Snow Layer feature.</summary>
+        public static bool HasFeature(ScriptableRendererData renderer) => FindFeature(renderer) != null;
 
-        internal static TerrainFit GetPlacement(Terrain terrain, DeformableSnowSetupSettings settings, bool multiple)
-            => FitToTerrain(terrain, settings, settings.AutoFit, settings.AutoFit || multiple);
-
-        private static TerrainFit FitToTerrain(Terrain terrain, DeformableSnowSetupSettings settings,
-            bool autoFit, bool fitCentre)
+        /// <summary>Copies the installed feature's settings into the Setup tab fields.</summary>
+        public static void ReadFeatureSettings(DeformableSnowLayerFeature feature,
+            DeformableSnowSetupSettings settings)
         {
-            var fit = new TerrainFit();
-            if (terrain == null || terrain.terrainData == null)
-            {
-                fit.Warning = "No terrain to fit to.";
-                return fit;
-            }
-
-            Vector3 origin = terrain.transform.position;
-            Vector3 size = terrain.terrainData.size;
-
-            // Centre: keep the configured one if it is inside this terrain, otherwise move to
-            // the terrain's middle so a freshly slotted terrain still produces a usable rig.
-            Vector2 centre = settings.Centre;
-            bool inside = centre.x >= origin.x && centre.x <= origin.x + size.x
-                && centre.y >= origin.z && centre.y <= origin.z + size.z;
-            if (fitCentre && !inside)
-                centre = new Vector2(origin.x + size.x * 0.5f, origin.z + size.z * 0.5f);
-            float volumeSize = settings.VolumeSize;
-            if (autoFit)
-            {
-                float maxSize = Mathf.Min(size.x, size.z);
-                float texel = Mathf.Max(0.002f, settings.TargetTexelSize);
-                volumeSize = Mathf.Clamp(Mathf.Round(texel * settings.Resolution), Mathf.Min(1f, maxSize), maxSize);
-            }
-
-            float minHeight;
-            float maxHeight;
-            SampleHeightRange(terrain, centre, volumeSize, out minHeight, out maxHeight);
-
-            fit.Valid = true;
-            fit.Centre = centre;
-            fit.VolumeSize = volumeSize;
-            fit.MinHeight = minHeight;
-            fit.MaxHeight = maxHeight;
-            fit.SurfaceHeight = minHeight - 0.02f;
-            // The slab has to clear the terrain's height spread inside the footprint, plus a
-            // margin for anything standing on it.
-            fit.CaptureDepth = (maxHeight - minHeight) + 0.5f;
-            fit.TexelSize = volumeSize / Mathf.Max(1, settings.Resolution);
-
-            // The volume must sit entirely on the terrain. A rig whose volume hangs over the
-            // edge captures nothing there, so refuse it here rather than building something
-            // that cannot work.
-            float half = volumeSize * 0.5f;
-            bool fitsX = centre.x - half >= origin.x && centre.x + half <= origin.x + size.x;
-            bool fitsZ = centre.y - half >= origin.z && centre.y + half <= origin.z + size.z;
-            if (fitCentre && (!fitsX || !fitsZ || volumeSize < 0.5f))
-            {
-                fit.Valid = false;
-                fit.Warning = "A " + volumeSize.ToString("F0") + " m volume does not fit on '" + terrain.name
-                    + "' at " + centre.ToString("F0") + ". That terrain is "
-                    + size.x.ToString("F0") + " x " + size.z.ToString("F0") + " m. "
-                    + "Adjust the volume size or move the centre inward.";
-            }
-            return fit;
-        }
-
-        /// <summary>Applies a terrain fit to the settings that <see cref="Run"/> consumes.</summary>
-        public static void ApplyFit(DeformableSnowSetupSettings settings, TerrainFit fit)
-        {
-            if (settings == null || !fit.Valid)
+            if (feature == null || settings == null)
                 return;
-            settings.Centre = fit.Centre;
-            settings.VolumeSize = fit.VolumeSize;
+
+            var serialized = new SerializedObject(feature);
+            SerializedProperty layers = serialized.FindProperty(ExclusionLayersProperty);
+            if (layers != null)
+                settings.ExclusionLayers = layers.intValue;
+
+            SerializedProperty useMask = serialized.FindProperty(UseExclusionMaskProperty);
+            if (useMask != null)
+                settings.UseExclusionMask = useMask.boolValue;
+
+            SerializedProperty sceneView = serialized.FindProperty(InjectInSceneViewProperty);
+            if (sceneView != null)
+                settings.InjectInSceneView = sceneView.boolValue;
+        }
+
+        /// <summary>The snow feature on this renderer, or null when it has not been added.</summary>
+        public static DeformableSnowLayerFeature FindFeature(ScriptableRendererData renderer)
+        {
+            if (renderer == null)
+                return null;
+
+            foreach (ScriptableRendererFeature feature in renderer.rendererFeatures)
+            {
+                if (feature is DeformableSnowLayerFeature snow)
+                    return snow;
+            }
+            return null;
+        }
+
+        /// <summary>Short readout of what the Setup tab will change.</summary>
+        public static string DescribeActiveRenderer()
+        {
+            string problem = CheckActiveRenderer(out UniversalRenderPipelineAsset pipeline,
+                out ScriptableRendererData renderer);
+            if (problem != null)
+                return problem;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("Pipeline: " + AssetDatabase.GetAssetPath(pipeline));
+            sb.AppendLine("Renderer: " + AssetDatabase.GetAssetPath(renderer));
+            sb.AppendLine("Feature: " + (HasFeature(renderer) ? "installed" : "not installed"));
+            sb.AppendLine("Camera depth texture: " + (pipeline.supportsCameraDepthTexture ? "enabled" : "disabled"));
+            sb.AppendLine("Surface shader: " + (Shader.Find(SurfaceShaderName) != null ? "available" : "missing"));
+            return sb.ToString().TrimEnd();
         }
 
         /// <summary>
-        /// Rebuilds one rig root per selected scene, with a volume for each selected terrain.
+        /// Adds or updates the snow layer on the active renderer. This is the whole Setup
+        /// action: no scene object, no volume, and no terrain lookup.
         /// </summary>
         public static string Run(DeformableSnowSetupSettings settings)
         {
             if (settings == null)
                 settings = new DeformableSnowSetupSettings();
 
-            var terrains = new List<Terrain>();
-            string problem = ResolveTerrains(settings, EditorSceneManager.GetActiveScene(), terrains);
+            string problem = CheckActiveRenderer(out UniversalRenderPipelineAsset pipeline,
+                out ScriptableRendererData renderer);
             if (problem != null)
                 return problem;
 
-            var placements = new TerrainFit[terrains.Count];
-            for (int i = 0; i < terrains.Count; i++)
-            {
-                TerrainFit fit = GetPlacement(terrains[i], settings, terrains.Count > 1);
-                if (!fit.Valid)
-                    return "Cannot fit the volume to '" + terrains[i].name + "': " + fit.Warning;
-                placements[i] = fit;
-            }
-
             Shader shader = Shader.Find(SurfaceShaderName);
+            if (shader == null)
+                return "The surface shader '" + SurfaceShaderName + "' is not available. Recompile first.";
+
+            string rendererPath = AssetDatabase.GetAssetPath(renderer);
+            if (!AssetDatabase.IsOpenForEdit(renderer))
+                return "The active renderer is read-only: " + rendererPath + ". Check it out or unlock it first.";
+
             var sb = new StringBuilder();
-            var roots = new Dictionary<Scene, GameObject>();
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(UndoLabel);
             try
             {
-                var terrainCounts = new Dictionary<Scene, int>();
-                foreach (Terrain terrain in terrains)
+                Material material = EnsureMaterial(shader, settings.ResetAppearance, sb);
+                if (material == null)
+                    return "Could not create or load the appearance material at " + MaterialAssetPath + ".";
+
+                if (pipeline.supportsCameraDepthTexture)
                 {
-                    Scene scene = terrain.gameObject.scene;
-                    terrainCounts.TryGetValue(scene, out int count);
-                    terrainCounts[scene] = count + 1;
+                    sb.AppendLine("Camera depth texture already enabled.");
+                }
+                else
+                {
+                    Undo.RecordObject(pipeline, UndoLabel);
+                    pipeline.supportsCameraDepthTexture = true;
+                    EditorUtility.SetDirty(pipeline);
+                    sb.AppendLine("Enabled the camera depth texture on "
+                        + AssetDatabase.GetAssetPath(pipeline) + ".");
                 }
 
-                for (int i = 0; i < terrains.Count; i++)
+                EnsureFeature(renderer, material, settings, out bool added);
+                sb.AppendLine((added ? "Added " : "Updated ") + FeatureName + " on " + rendererPath + ".");
+
+                if (settings.UseExclusionMask)
+                    sb.AppendLine("Exclusion layers: " + settings.ExclusionLayers.value + ".");
+                else
+                    sb.AppendLine("Exclusion mask disabled.");
+
+                if (settings.SaveAssets)
                 {
-                    Terrain terrain = terrains[i];
-                    Scene scene = terrain.gameObject.scene;
-                    if (!roots.TryGetValue(scene, out GameObject root))
-                    {
-                        RemoveRigRoots(scene);
-                        root = new GameObject(RootName);
-                        SceneManager.MoveGameObjectToScene(root, scene);
-                        Undo.RegisterCreatedObjectUndo(root, UndoLabel);
-                        roots.Add(scene, root);
-                    }
-
-                    GameObject rig = root;
-                    if (terrainCounts[scene] > 1)
-                    {
-                        rig = new GameObject(terrain.name);
-                        SceneManager.MoveGameObjectToScene(rig, scene);
-                        Undo.RegisterCreatedObjectUndo(rig, UndoLabel);
-                        rig.transform.SetParent(root.transform, false);
-                    }
-
-                    TerrainFit fit = placements[i];
-                    sb.AppendLine("Terrain: " + terrain.name + " (" + scene.name + ")");
-                    BuildVolume(rig, settings, terrain, fit, sb);
-                    SnowTestWalker walker = BuildWalker(rig, settings, terrain, fit.Centre, sb);
-                    walker.ConfigureGait(settings.StepFrequency, settings.StepLength, settings.StepLift,
-                        settings.LiftSharpness, settings.GroundClearance);
-                    BuildDebugView(rig, sb);
+                    EditorUtility.SetDirty(renderer);
+                    renderer.SetDirty();
+                    AssetDatabase.SaveAssets();
+                    sb.AppendLine("Saved the renderer and pipeline assets.");
                 }
-                BuildSurface(settings, shader, sb);
+                else
+                {
+                    EditorUtility.SetDirty(renderer);
+                    renderer.SetDirty();
+                    sb.AppendLine("Assets left dirty; save them when ready.");
+                }
             }
             catch (Exception exception)
             {
                 Undo.RevertAllDownToGroup(undoGroup);
                 Debug.LogException(exception);
-                return "Setup failed and was rolled back: " + exception.Message;
+                return "Renderer setup failed and was rolled back: " + exception.Message;
             }
             Undo.CollapseUndoOperations(undoGroup);
-
-            foreach (Scene scene in roots.Keys)
-                EditorSceneManager.MarkSceneDirty(scene);
-
-            if (settings.SaveScene)
-                AssetDatabase.SaveAssetIfDirty(AssetDatabase.LoadAssetAtPath<Material>(MaterialAssetPath));
-            foreach (Scene scene in roots.Keys)
-            {
-                bool saved = settings.SaveScene && !string.IsNullOrEmpty(scene.path)
-                    && EditorSceneManager.SaveScene(scene);
-                sb.AppendLine("Scene: " + (string.IsNullOrEmpty(scene.path) ? scene.name : scene.path)
-                    + (saved ? " (saved)" : " (unsaved changes)"));
-            }
-
-            if (terrains.Count == 1 && settings.AutoFit)
-                ApplyFit(settings, placements[0]);
-            sb.AppendLine("Press Ctrl+Z to undo the generated rigs.");
             return sb.ToString();
         }
 
-        /// <summary>Removes the active scene's rig. The shared appearance material stays.</summary>
-        public static string Clear()
+        /// <summary>Removes the snow layer from the active renderer. The shared material stays.</summary>
+        public static string Clear(DeformableSnowSetupSettings settings = null)
         {
-            Scene scene = EditorSceneManager.GetActiveScene();
+            string problem = CheckActiveRenderer(out UniversalRenderPipelineAsset pipeline,
+                out ScriptableRendererData renderer);
+            if (problem != null)
+                return problem;
+
+            if (!AssetDatabase.IsOpenForEdit(renderer))
+                return "The active renderer is read-only: " + AssetDatabase.GetAssetPath(renderer) + ".";
+
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Clear DeformableSnow");
-            bool removed = RemoveRigRoots(scene);
+            Undo.SetCurrentGroupName("Clear Deformable Snow Renderer");
+            bool removed = RemoveFeature(renderer);
             Undo.CollapseUndoOperations(undoGroup);
 
             if (!removed)
-                return "No " + RootName + " root in the active scene.";
-            EditorSceneManager.MarkSceneDirty(scene);
-            return "Removed " + RootName + " from " + scene.name + ".";
-        }
+                return "No " + FeatureName + " feature on " + AssetDatabase.GetAssetPath(renderer) + ".";
 
-        private static bool RemoveRigRoots(Scene scene)
-        {
-            if (!scene.IsValid() || !scene.isLoaded)
-                return false;
-
-            bool removed = false;
-            foreach (GameObject root in scene.GetRootGameObjects())
-            {
-                if (root.name != RootName)
-                    continue;
-                Undo.DestroyObjectImmediate(root);
-                removed = true;
-            }
-            return removed;
-        }
-
-        private static void SampleHeightRange(Terrain terrain, Vector2 centre, float size,
-            out float minHeight, out float maxHeight)
-        {
-            minHeight = float.MaxValue;
-            maxHeight = float.MinValue;
-            const int steps = 4;
-            for (int i = -steps; i <= steps; i++)
-            {
-                for (int j = -steps; j <= steps; j++)
-                {
-                    var point = new Vector3(centre.x + i * (size / (steps * 2f)), 0f,
-                        centre.y + j * (size / (steps * 2f)));
-                    float height = terrain.SampleHeight(point) + terrain.transform.position.y;
-                    minHeight = Mathf.Min(minHeight, height);
-                    maxHeight = Mathf.Max(maxHeight, height);
-                }
-            }
-        }
-
-        private static void BuildVolume(GameObject root, DeformableSnowSetupSettings settings, Terrain terrain,
-            TerrainFit fit, StringBuilder sb)
-        {
-            var go = new GameObject("Snow Volume");
-            Undo.RegisterCreatedObjectUndo(go, UndoLabel);
-            go.transform.SetParent(root.transform, false);
-            go.transform.position = new Vector3(fit.Centre.x, 0f, fit.Centre.y);
-
-            var volume = Undo.AddComponent<DeformableSnowVolume>(go);
-            volume.Configure(new Vector2(fit.VolumeSize, fit.VolumeSize), fit.SurfaceHeight,
-                fit.CaptureDepth, settings.Resolution, settings.SnowDepth, settings.ContactGain,
-                settings.RefillPerSecond, settings.ContactBand);
-            volume.SetTerrain(terrain);
-
-            sb.AppendLine("Volume: " + fit.VolumeSize.ToString("F0") + " m at "
-                + fit.Centre.ToString("F1") + ", " + settings.Resolution + " texels, snow "
-                + (settings.SnowDepth * 100f).ToString("F1") + " cm, contact band "
-                + (settings.ContactBand * 100f).ToString("F1") + " cm.");
-            sb.AppendLine("  surfaceY=" + fit.SurfaceHeight.ToString("F2") + " terrainSpread="
-                + (fit.MaxHeight - fit.MinHeight).ToString("F2") + " m captureDepth=" + fit.CaptureDepth.ToString("F2") + " m");
-        }
-
-        private static SnowTestWalker BuildWalker(GameObject root, DeformableSnowSetupSettings settings,
-            Terrain terrain, Vector2 centre, StringBuilder sb)
-        {
-            var go = new GameObject("Snow Test Walker");
-            Undo.RegisterCreatedObjectUndo(go, UndoLabel);
-            go.transform.SetParent(root.transform, false);
-            go.transform.position = new Vector3(centre.x, 0f, centre.y);
-
-            var walker = Undo.AddComponent<SnowTestWalker>(go);
-
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            body.name = "Body";
-            Undo.RegisterCreatedObjectUndo(body, UndoLabel);
-            body.transform.SetParent(go.transform, false);
-            // Phase1Polish used to correct these after the fact; the correct values live
-            // here now so a single run produces a rig that looks right.
-            body.transform.localPosition = new Vector3(0f, 0.62f, 0f);
-            body.transform.localScale = new Vector3(0.34f, 0.5f, 0.34f);
-            StripCollider(body);
-
-            Transform left = MakeFoot(go.transform, "Foot L", -0.12f);
-            Transform right = MakeFoot(go.transform, "Foot R", 0.12f);
-
-            walker.Configure(terrain, left, right,
-                new Vector3(-settings.PatrolHalfLength, 0f, -settings.PatrolHalfWidth),
-                new Vector3(settings.PatrolHalfLength, 0f, settings.PatrolHalfWidth),
-                settings.WalkSpeed);
-
-            sb.AppendLine("Walker: patrols +- " + settings.PatrolHalfLength.ToString("F1")
-                + " m at " + settings.WalkSpeed.ToString("F2") + " m/s, step "
-                + settings.StepLength.ToString("F2") + " m at " + settings.StepFrequency.ToString("F1")
-                + " Hz, lift " + (settings.StepLift * 100f).ToString("F0") + " cm.");
-            return walker;
-        }
-
-        private static Transform MakeFoot(Transform parent, string name, float x)
-        {
-            GameObject foot = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            foot.name = name;
-            Undo.RegisterCreatedObjectUndo(foot, UndoLabel);
-            foot.transform.SetParent(parent, false);
-            foot.transform.localPosition = new Vector3(x, 0.035f, 0f);
-            foot.transform.localScale = new Vector3(0.14f, 0.07f, 0.3f);
-            StripCollider(foot);
-            Undo.AddComponent<DeformableSnowDeformer>(foot);
-            return foot.transform;
-        }
-
-        private static void StripCollider(GameObject go)
-        {
-            var collider = go.GetComponent<Collider>();
-            if (collider != null)
-                Undo.DestroyObjectImmediate(collider);
-        }
-
-        private static void BuildDebugView(GameObject root, StringBuilder sb)
-        {
-            var go = new GameObject("Snow Debug View");
-            Undo.RegisterCreatedObjectUndo(go, UndoLabel);
-            go.transform.SetParent(root.transform, false);
-            var view = Undo.AddComponent<DeformableSnowDebugView>(go);
-            view.Configure(root.GetComponentInChildren<DeformableSnowVolume>(), false, 0);
-            sb.AppendLine("Debug overlay: F1 shows it, F2 cycles height / capture / normal.");
+            if (settings == null || settings.SaveAssets)
+                AssetDatabase.SaveAssets();
+            return "Removed " + FeatureName + " from " + AssetDatabase.GetAssetPath(renderer) + ".";
         }
 
         /// <summary>
-        /// Ensures the appearance material exists and points at the layer shader.
-        ///
-        /// There is no surface object any more: the snow is a screen-space pass, so the only
-        /// thing setup owns here is the material the renderer feature reads its values from.
-        /// The feature lives in the renderer asset rather than the scene, which is why setup
-        /// cannot create it and instead reports what to enable.
+        /// Adds the feature as a renderer sub-asset, or updates the one already present.
+        /// Exposed so tests can drive a temporary renderer instead of the active project one.
         /// </summary>
-        private static void BuildSurface(DeformableSnowSetupSettings settings, Shader shader, StringBuilder sb)
+        public static DeformableSnowLayerFeature EnsureFeature(ScriptableRendererData renderer,
+            Material material, DeformableSnowSetupSettings settings, out bool added)
         {
-            EnsureFolder(MaterialFolder);
+            if (renderer == null)
+                throw new ArgumentNullException(nameof(renderer));
+            if (settings == null)
+                settings = new DeformableSnowSetupSettings();
 
-            Material material = EnsureMaterial(shader, settings.ResetAppearance, sb);
-            sb.AppendLine("Appearance material: " + AssetDatabase.GetAssetPath(material));
-            sb.AppendLine("  Enable 'Deformable Snow Layer' in the active Renderer asset.");
+            added = false;
+            DeformableSnowLayerFeature feature = FindFeature(renderer);
+            if (feature == null)
+            {
+                feature = ScriptableObject.CreateInstance<DeformableSnowLayerFeature>();
+                feature.name = FeatureName;
+                Undo.RegisterCreatedObjectUndo(feature, UndoLabel);
+
+                if (EditorUtility.IsPersistent(renderer))
+                    AssetDatabase.AddObjectToAsset(feature, renderer);
+
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out _, out long localId);
+
+                var serialized = new SerializedObject(renderer);
+                SerializedProperty features = serialized.FindProperty(RendererFeaturesProperty);
+                SerializedProperty featureMap = serialized.FindProperty(RendererFeatureMapProperty);
+                if (features == null)
+                    throw new InvalidOperationException("The renderer asset does not expose its renderer feature list.");
+
+                features.arraySize++;
+                features.GetArrayElementAtIndex(features.arraySize - 1).objectReferenceValue = feature;
+
+                if (featureMap != null)
+                {
+                    featureMap.arraySize++;
+                    featureMap.GetArrayElementAtIndex(featureMap.arraySize - 1).longValue = localId;
+                }
+
+                serialized.ApplyModifiedProperties();
+                added = true;
+            }
+
+            ConfigureFeature(feature, material, settings);
+            EditorUtility.SetDirty(renderer);
+            renderer.SetDirty();
+            return feature;
+        }
+
+        /// <summary>Removes the feature and its sub-asset from the supplied renderer.</summary>
+        public static bool RemoveFeature(ScriptableRendererData renderer)
+        {
+            if (renderer == null)
+                return false;
+
+            DeformableSnowLayerFeature feature = FindFeature(renderer);
+            if (feature == null)
+                return false;
+
+            var serialized = new SerializedObject(renderer);
+            SerializedProperty features = serialized.FindProperty(RendererFeaturesProperty);
+            SerializedProperty featureMap = serialized.FindProperty(RendererFeatureMapProperty);
+            if (features == null)
+                return false;
+
+            for (int i = 0; i < features.arraySize; i++)
+            {
+                if (features.GetArrayElementAtIndex(i).objectReferenceValue != feature)
+                    continue;
+
+                features.GetArrayElementAtIndex(i).objectReferenceValue = null;
+                features.DeleteArrayElementAtIndex(i);
+                if (featureMap != null && i < featureMap.arraySize)
+                    featureMap.DeleteArrayElementAtIndex(i);
+                serialized.ApplyModifiedProperties();
+                break;
+            }
+
+            if (EditorUtility.IsPersistent(feature))
+                Undo.DestroyObjectImmediate(feature);
+            else
+                UnityEngine.Object.DestroyImmediate(feature);
+
+            EditorUtility.SetDirty(renderer);
+            renderer.SetDirty();
+            return true;
+        }
+
+        private static void ConfigureFeature(DeformableSnowLayerFeature feature, Material material,
+            DeformableSnowSetupSettings settings)
+        {
+            var serialized = new SerializedObject(feature);
+            Undo.RecordObject(feature, UndoLabel);
+
+            SetObject(serialized, AppearanceMaterialProperty, material);
+            SetInt(serialized, ExclusionLayersProperty, settings.ExclusionLayers.value);
+            SetBool(serialized, UseExclusionMaskProperty, settings.UseExclusionMask);
+            SetBool(serialized, InjectInSceneViewProperty, settings.InjectInSceneView);
+            SetBool(serialized, ActiveProperty, true);
+
+            serialized.ApplyModifiedProperties();
+            EditorUtility.SetDirty(feature);
+        }
+
+        private static void SetObject(SerializedObject serialized, string propertyName, UnityEngine.Object value)
+        {
+            SerializedProperty property = serialized.FindProperty(propertyName);
+            if (property != null)
+                property.objectReferenceValue = value;
+        }
+
+        private static void SetInt(SerializedObject serialized, string propertyName, int value)
+        {
+            SerializedProperty property = serialized.FindProperty(propertyName);
+            if (property != null)
+                property.intValue = value;
+        }
+
+        private static void SetBool(SerializedObject serialized, string propertyName, bool value)
+        {
+            SerializedProperty property = serialized.FindProperty(propertyName);
+            if (property != null)
+                property.boolValue = value;
         }
 
         private static Material EnsureMaterial(Shader shader, bool resetAppearance, StringBuilder sb)
         {
+            EnsureFolder(MaterialFolder);
+
             var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialAssetPath);
             if (material == null)
             {
-                material = new Material(shader) { name = "PackedSlush" };
-                WriteAppearanceDefaults(material);
-                AssetDatabase.CreateAsset(material, MaterialAssetPath);
-                sb.AppendLine("Created material " + MaterialAssetPath);
-                return material;
+                try
+                {
+                    material = new Material(shader) { name = "PackedSlush" };
+                    WriteAppearanceDefaults(material);
+                    AssetDatabase.CreateAsset(material, MaterialAssetPath);
+                    sb.AppendLine("Created material " + MaterialAssetPath + ".");
+                    return material;
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
+                    return null;
+                }
             }
 
             if (material.shader != shader)
@@ -549,9 +434,16 @@ namespace Studios57.DeformableSnow.Editor
 
             if (resetAppearance)
             {
-                WriteAppearanceDefaults(material);
-                EditorUtility.SetDirty(material);
-                sb.AppendLine("Reset " + MaterialAssetPath + " to the default appearance.");
+                if (!AssetDatabase.IsOpenForEdit(material))
+                {
+                    sb.AppendLine("Skipped appearance reset: " + MaterialAssetPath + " is read-only.");
+                }
+                else
+                {
+                    WriteAppearanceDefaults(material);
+                    EditorUtility.SetDirty(material);
+                    sb.AppendLine("Reset " + MaterialAssetPath + " to the default appearance.");
+                }
             }
             else
             {

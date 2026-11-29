@@ -1,7 +1,11 @@
 {
     "name": "Studios57.DeformableSnow.Editor.Tests",
     "rootNamespace": "Studios57.DeformableSnow.Editor.Tests",
-    "references": ["Studios57.DeformableSnow.Runtime", "Studios57.DeformableSnow.Editor"],
+    "references": [
+        "Studios57.DeformableSnow.Runtime",
+        "Studios57.DeformableSnow.Editor",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
     "optionalUnityReferences": ["TestAssemblies"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],

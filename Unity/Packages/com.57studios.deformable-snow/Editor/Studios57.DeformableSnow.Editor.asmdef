@@ -3,7 +3,8 @@
     "rootNamespace": "Studios57.DeformableSnow.Editor",
     "references": [
         "Studios57.DeformableSnow.Runtime",
-        "Studios57.DeformableSnow.Testing"
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
     ],
     "includePlatforms": [
         "Editor"

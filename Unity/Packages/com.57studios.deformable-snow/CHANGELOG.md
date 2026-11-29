@@ -2,6 +2,20 @@
 
 All notable changes to this package are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `DeformableSnowDeformer` now accepts any `Collider` as a footprint. Box, sphere, capsule, `CharacterController`, `WheelCollider`, and `MeshCollider` shapes are drawn accurately; other collider types fall back to their world bounds. Existing `BoxCollider` references keep working.
+
+### Changed
+
+- The **Setup** tab now configures the active URP renderer instead of building a terrain rig. It adds or updates the `Deformable Snow Layer` feature, assigns `PackedSlush.mat`, enables the camera depth texture, and sets the exclusion layers.
+- Removed the **Snow Terrains** list, terrain-fit preview, **Set Up Rig**, **Clear Rig in Active Scene**, and volume/test-walker generation. Snow layer coverage never needed a terrain binding, and the rig duplicated a scene setup the renderer no longer requires.
+- Removed the **Validate** tab, `DeformableSnowValidator`, and `SnowTestWalker`, which only existed to check the generated rig.
+- The Setup tab now offers **Remove Deformable Snow Layer** to take the feature back off the active renderer.
+- Resetting the appearance material is skipped with a message when the material asset is read-only.
+
 ## [0.1.3] - 2026-11-28
 
 ### Changed

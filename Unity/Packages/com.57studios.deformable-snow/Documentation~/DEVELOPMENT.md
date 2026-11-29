@@ -16,18 +16,19 @@ This file is the living handoff record. Update it whenever a decision, measureme
 |---|---|
 | Feature folder | Established |
 | Research | Complete — GDC 2014 and GTC 2014 decks reviewed |
-| Implementation | **Phase 2 in progress** — displaced patch, slush shading, detail normals and broken patch edge working in Play Mode. Setup now ships as an editor window. |
+| Implementation | **Screen-space layer and heightfield deformation implemented**; setup configures the active URP renderer. |
 | Active phase | **Phase 2** — trail readability at gameplay distance, then fragment cost |
-| Setup | **57Studios → Deformable Snow Setup** (`Editor/DeformableSnowSetupWindow.cs`), replaces the Phase1/Phase2 CLI sequence |
-| Render pipeline | URP 17.3.0 (`Mobile_RPAsset`) |
+| Setup | **57Studios → Deformable Snow Setup** (`Editor/DeformableSnowSetupWindow.cs`). Setup configures the active URP renderer and its snow layer; scene volumes are optional. |
+| Deformer shapes | Any `Collider`: box, sphere, capsule, character, wheel, and mesh keep their shape; other enabled collider types use their world bounds. |
+| Render pipeline | URP 17.3.0 (`PC_RPAsset` active in TestBench; `Mobile_RPAsset` also present) |
 | Unity version | 6000.3.14f1 |
 | First surface | **Unity Terrain** (`/Terrain`, 500 × 500 m) — confirmed by user |
 | Visual target | **Packed snow / slush** over grass — confirmed by user |
-| Displacement | **Real displaced mesh required** — relief mapping demoted to the far/LOD path |
-| Tessellation tier | URP has no hull/domain stage; displacement comes from a generated mesh, not hardware tessellation |
+| Displacement | **None.** Coverage is screen-space; deformation is heightfield relief in the fragment stage. |
+| Tessellation tier | N/A — there is no generated displacement mesh. |
 | Benchmark scene | `Assets/NatureManufacture Assets/River Auto Material/Demo/URP RAM 2019 Demo Mobile.unity` |
 | Test device | RTX 3060 Laptop 6 GB, i7-11800H, 16 GB, Windows 10, 1920 × 1080 |
-| Frame-time budget | Approved: ≤ +1.0 ms GPU at 1080p, 1024² heightfield — must be re-validated for the displaced tier |
+| Frame-time budget | Approved: ≤ +1.0 ms GPU at 1080p, 1024² heightfield — re-validate on the benchmark route. |
 
 ## 2026-11-19 research entry
 
@@ -671,11 +672,12 @@ Packages/com.57studios.deformable-snow/
   Runtime/                 # Volume component, pooling, scheduling, renderer feature
   Compute/                 # Blur, accumulate, refill, optional displacement
   Shaders/                 # Snow shading, relief mapping, heightfield normals
-  Editor/                  # Authoring window, gizmos, debug views
+  Materials/               # PackedSlush.mat, the shared appearance asset
+  Editor/                  # Renderer setup window, material authoring, character footprints
   Tests/                   # EditMode coverage and editor-only PlayMode harness
 ```
 
-Add `Materials/` and `Samples/` only when the corresponding phase begins.
+Add `Samples/` only when a sample is authored.
 
 ## Required handoff update format
 
@@ -761,3 +763,90 @@ Unity 6000.4.0f1 Play Mode validation used a temporary prefab authored through t
 - Restored the explicit warnings that colliders alone do not drive deformation and that renderer-based deformers belong on the parts that should stamp snow.
 - Removed `guide_old.html`; the merged guide is the single source.
 - Fixed `.gitignore` so `Documentation~` and `Samples~` folders are tracked. The previous `*~` rule excluded both.
+
+## 2026-11-28 Setup tab — renderer configuration replaces the terrain rig
+
+### 1. What changed
+
+| File | Change |
+|---|---|
+| `Editor/DeformableSnowSetup.cs` | Rewritten. Resolves the active URP asset and its default `ScriptableRendererData`, adds or updates `DeformableSnowLayerFeature` as a renderer sub-asset, assigns `PackedSlush.mat`, sets exclusion layers and scene-view drawing, and enables `supportsCameraDepthTexture`. `TerrainFit`, `FindMainTerrain`, `CheckScene`, `ResolveTerrains`, `FitToTerrain`, `ApplyFit`, `Run`-as-rig-builder, `Clear`-as-rig-clear, and the volume/walker/debug-view builders are gone. `EnsureFeature` and `RemoveFeature` are public so tests can drive a temporary renderer. |
+| `Editor/DeformableSnowSetupWindow.cs` | Tabs are now Setup / Appearance / Characters. Setup shows the active pipeline and renderer assets, feature state, exclusion layers, scene-view toggle, material path, and **Set Up Renderer** / **Update Renderer Setup** / **Remove Deformable Snow Layer**. Terrain list, fit preview, rig controls, and Validate tab removed. |
+| `Editor/DeformableSnowValidator.cs` | Deleted with its `.meta`. It only validated the generated `SnowTestWalker` rig. |
+| `Tests/PlayMode/SnowTestWalker.cs` | Deleted with its `.meta`. The walker only existed for the terrain rig. |
+| `Editor/Studios57.DeformableSnow.Editor.asmdef` | Removed the `Studios57.DeformableSnow.Testing` reference; added Core and URP runtime references for `UniversalRenderPipelineAsset`, `ScriptableRendererData`, and `UniversalRendererData`. |
+| `Tests/Editor/DeformableSnowSetupTests.cs` | Rewritten for renderer setup. Seven tests create a temporary `UniversalRendererData` asset, then verify add, idempotent update, material/layer/toggle assignment, read-back into the window settings, removal, and active-renderer resolution. |
+| `Tests/Editor/Studios57.DeformableSnow.Editor.Tests.asmdef` | Added `Unity.RenderPipelines.Universal.Runtime`. |
+| `README.md`, `Documentation~/guide.html`, `Documentation~/ImplementationPlan.md`, `CHANGELOG.md` | Setup instructions now describe renderer configuration; terrain-rig and Validate instructions removed. |
+
+`PC_Renderer.asset` in TestBench was also updated once by running the new setup path: `Deformable Snow Layer` is now installed and active with `PackedSlush.mat`, exclusion mask on, scene view on, zero exclusion layers, and the camera depth texture already enabled.
+
+### 2. Why
+
+- **The terrain binding no longer described the feature.** Coverage is a screen-space pass over the depth buffer, so base snow covers whatever the camera sees without a terrain, a volume, or a mesh. The old Setup tab could not run without a main Terrain, which made the first step of a terrain-independent feature depend on terrain.
+- **The real manual step was the renderer.** The feature lives in the renderer asset, and the previous Setup window explicitly could not create it. Users had to open the Renderer asset and tick the feature, assign the material, and set exclusion layers by hand. That is the work Setup now performs.
+- **The generated rig was a test harness, not product setup.** It created a volume, a scripted walker, and a debug view. None of that belongs in a first-run setup path, and the walker and validator were already documented as non-shipping code. Removing them also removes the only reason Setup needed to know about Terrains.
+- **One asset mutation path, not two.** Renderer setup is now one idempotent operation with an explicit remove button. It writes only the active renderer and its pipeline asset, and reports the asset paths before writing.
+
+### 3. Environment
+
+Unity 6000.3.14f1, URP 17.3.0, Linux editor, TestBench project, active quality level 1 using `Assets/Settings/PC_RPAsset.asset` → `Assets/Settings/PC_Renderer.asset`. Unity command pipeline on port 7800.
+
+### 4. Validation completed
+
+- **Compile:** `unity command script recompile` completed with `failed=false`, zero errors, after adding the Core/URP references to the editor and test assemblies.
+- **EditMode tests:** `unity command test run --mode editor --filter Studios57.DeformableSnow.Editor.Tests` — 7/7 passed. The tests use a temporary renderer and do not touch the project's active renderer.
+- **Live setup:** `DeformableSnowSetup.Run(new DeformableSnowSetupSettings())` against the live Editor reported: material kept, depth texture already enabled, `Deformable Snow Layer` added on `Assets/Settings/PC_Renderer.asset`, exclusion layers 0, assets saved.
+- **Serialized result:** `PC_Renderer.asset` now lists two features (`ScreenSpaceAmbientOcclusion`, `Deformable Snow Layer`); the feature block has `m_Active: 1`, `appearanceMaterial` pointing at `PackedSlush.mat`, `useExclusionMask: 1`, `injectInSceneView: 1`, and `m_RendererFeatureMap` gained the matching local id.
+- **Console:** `console get --since 753 --level error` returned 0 entries after the setup run.
+
+### 5. Known limitations, risks, next smallest safe task
+
+- **Only the active quality level's renderer is configured.** If another quality level uses a different URP asset or renderer, it needs its own setup run. This was the selected scope: one explicit target, reported by asset path, instead of silently writing every renderer in the project.
+- **No automatic renderer-feature cleanup on package removal.** Removing the package leaves the feature reference missing in the renderer asset; URP reports it and offers **Attempt Fix**. Run **Remove Deformable Snow Layer** before uninstalling.
+- **The Setup tab cannot make a read-only package material writable.** Under a Git/UPM install the material is read-only, so **Reset appearance on setup** is skipped with a message. Assigning and rendering still work.
+- **Volume creation is now manual.** That is intentional: base coverage needs no volume, and a volume should be placed where gameplay needs footprints. The Characters tab still adds a following volume to a prefab.
+- **No Play Mode visual result.** The feature was installed and inspected, and a Play Mode session was entered, but the open scene had no camera and rendered black. No visual claim is made.
+- Next smallest safe task: enter Play Mode once in TestBench with the installed feature and confirm base coverage on the active scene, then record a screenshot and any tuning.
+
+## 2026-11-29 Footprint colliders — any Collider type
+
+### 1. What changed
+
+| File | Change |
+|---|---|
+| `Runtime/DeformableSnowDeformer.cs` | `footprint` is now a `Collider` rather than a `BoxCollider`. `Footprint` returns `Collider` and `SetFootprint` accepts `Collider`. Existing serialized `BoxCollider` references still load. Tooltip and summary now say "collider shape" rather than "box". |
+| `Runtime/DeformableSnowVolume.cs` | `CaptureFootprint` takes a `Collider` and resolves it through `TryGetFootprintShape`. Box, sphere, capsule, `CharacterController`, `WheelCollider`, and `MeshCollider` are drawn with their own shape. Unknown collider subclasses fall back to their world AABB. `TerrainCollider` is refused. Static built-in meshes are cached for cube, sphere, and capsule. |
+| `Tests/Editor/DeformableSnowDeformerTests.cs` | New. Verifies the deformer accepts box, sphere, capsule, mesh, and character colliders, and that clearing the footprint resumes renderer capture. |
+| `README.md`, `Documentation~/guide.html`, `CHANGELOG.md`, `Editor/DeformableSnowSetupWindow.cs` | Documented the collider types, the bounds fallback, and that the generated character footprint box can be replaced with another collider. |
+
+### 2. Why
+
+- **The API was box-only for no technical reason.** The capture already drew a mesh with a matrix; a box was just the only shape exposed. Feet, props, and wheels often have a sphere, capsule, or mesh collider that describes the contact shape better than a box.
+- **Shape accuracy matters more than collider physics.** Capture reads shape data, not physics. A sphere produces a round print and a capsule produces a stadium-shaped print; using the collider's shape keeps the print tied to the object the user already authored.
+- **The fallback keeps the promise broad.** A custom `Collider` subclass has no shape data the capture can read. Its world bounds still produce a usable print, so "assign any collider" does not fail for an uncommon type.
+- **Mesh colliders share the mesh.** `MeshCollider.sharedMesh` is already the exact silhouette the object uses for contacts, and `DrawMesh` does not require a readable mesh.
+
+### 3. Environment
+
+Unity 6000.3.14f1, URP 17.3.0, Linux editor, TestBench. Live validation used a temporary additive scene with two 6 m / 4 m volumes at 256², no terrain binding, and one footprint deformer per volume.
+
+### 4. Validation completed
+
+- **Compile:** `unity command script recompile` completed with `failed=false`, zero errors.
+- **EditMode tests:** `Studios57.DeformableSnow.Editor.Tests` now contains the existing renderer setup tests plus 6 new deformer tests. The assembly compiled and the runner discovered 13 tests, but the run hung before executing any test. The Editor was left for the user to restart; the deformer tests are compiled but **not yet executed**.
+- **Live shape validation (GPU readback):** the sphere and capsule checks below were run directly in Play Mode and are the evidence for the shape support. The EditMode API tests remain to be run after the Editor restart.
+- **Sphere live capture:** a 0.5 m `SphereCollider` in a 4 m volume produced `max=1.000`, `centre=1.000`, `edge=1.000`, `corner at ±0.45 m=0.000`, pressed texels ≈ 4,176. A box would have pressed the corner, so the round silhouette is confirmed.
+- **Capsule live capture:** a capsule with `radius=0.5`, `height=2`, `direction=X` in a 6 m volume produced `alongX at 0.8 m=1.000`, `acrossZ at 0.45 m=1.000`, `x=0.9 z=0=1.000`, and `x=0.9 z=0.6=0.000`, confirming the capsule was rotated onto X rather than left upright.
+- **Scale correction:** Unity's built-in `Sphere.fbx` is 2 units across and `Capsule.fbx` is 2 × 4, not 1-unit primitives. The first live sphere test pressed a 2 m circle; the scale math was corrected to use `radius` for the sphere and `height/4` for the capsule, then re-tested with the results above.
+- **Cleanup:** both test volumes were in an untitled additive scene, which was closed without saving; the original `IndustrialBlitzDemo` scene was restored as active.
+
+### 5. Known limitations, risks, next smallest safe task
+
+- **Generic fallback is an AABB.** A custom collider subclass, or any collider type without a specific case, draws its world bounds rather than its true silhouette. This includes rotations that do not align with the box.
+- **A disabled custom collider has empty bounds.** Known types (box, sphere, capsule, character, wheel, mesh) still work while disabled because they are built from their properties; the generic fallback needs `Collider.bounds`, which is zero-sized when the collider is disabled.
+- **`TerrainCollider` is refused.** A terrain is a surface, not a footprint; drawing its bounds would paint the whole volume.
+- **Mesh colliders do not follow skinned deformation.** `MeshCollider.sharedMesh` is the static mesh. A skinned foot needs a proxy collider or an explicit renderer deformer.
+- **Non-uniform scale on sphere and capsule colliders is approximate.** The capture scales the built-in primitive with the transform, which can produce an ellipsoid where PhysX uses a clamped sphere/capsule.
+- **The new EditMode tests have not executed.** The runner discovered 13 tests and then hung the Editor; the live GPU checks above are the evidence that the capture shapes work. Re-run `Studios57.DeformableSnow.Editor.Tests` after restarting Unity. If it hangs again, remove the stale `Temp/pipeline_test_request.json` run state and retry.
+- Next smallest safe task: add a scene gizmo that draws the resolved footprint shape and bounds, so the assigned collider is visible before Play Mode.

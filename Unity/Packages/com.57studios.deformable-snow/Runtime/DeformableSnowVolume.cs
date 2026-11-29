@@ -14,7 +14,9 @@ namespace Studios57.DeformableSnow
     {
         private const int ThreadsPerAxis = 8;
         private const float CaptureBaseMargin = 0.25f;
-        private static Mesh footprintMesh;
+        private static Mesh cubeMesh;
+        private static Mesh sphereMesh;
+        private static Mesh capsuleMesh;
         private static readonly int GroundPlaneId = Shader.PropertyToID("_FootprintGroundPlane");
         private MaterialPropertyBlock footprintProperties;
         private Transform followTarget;
@@ -446,19 +448,13 @@ namespace Studios57.DeformableSnow
             Graphics.ExecuteCommandBuffer(captureCommands);
         }
 
-        private void CaptureFootprint(BoxCollider shape, Bounds captureBounds)
+        private void CaptureFootprint(Collider shape, Bounds captureBounds)
         {
-            if (!shape.gameObject.activeInHierarchy)
+            if (shape == null || !shape.gameObject.activeInHierarchy)
                 return;
 
-            Matrix4x4 matrix = shape.transform.localToWorldMatrix
-                * Matrix4x4.TRS(shape.center, Quaternion.identity, shape.size);
-            // The configured box describes a unit cube. Collider.bounds is empty when physics is disabled.
-            var size = new Vector3(
-                Mathf.Abs(matrix.m00) + Mathf.Abs(matrix.m01) + Mathf.Abs(matrix.m02),
-                Mathf.Abs(matrix.m10) + Mathf.Abs(matrix.m11) + Mathf.Abs(matrix.m12),
-                Mathf.Abs(matrix.m20) + Mathf.Abs(matrix.m21) + Mathf.Abs(matrix.m22));
-            var bounds = new Bounds(matrix.GetColumn(3), size);
+            if (!TryGetFootprintShape(shape, out Mesh mesh, out Matrix4x4 matrix, out Bounds bounds))
+                return;
             if (!bounds.Intersects(captureBounds))
                 return;
 
@@ -475,12 +471,136 @@ namespace Studios57.DeformableSnow
                 groundPlane = new Vector4(normal.x, normal.y, normal.z, -Vector3.Dot(normal, hit.point));
             }
 
-            if (footprintMesh == null)
-                footprintMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
             footprintProperties ??= new MaterialPropertyBlock();
             footprintProperties.SetVector(GroundPlaneId, groundPlane);
-            captureCommands.DrawMesh(footprintMesh, matrix, captureMaterial, 0, 0, footprintProperties);
+            captureCommands.DrawMesh(mesh, matrix, captureMaterial, 0, 0, footprintProperties);
             LastCapturedDraws++;
+        }
+
+        /// <summary>
+        /// Resolves any supported collider into the mesh and matrix the capture draws.
+        /// Box, sphere, capsule, character, wheel and mesh colliders keep their shape.
+        /// Unknown collider subclasses fall back to their world AABB, so any enabled collider
+        /// still leaves a print, even when its exact silhouette is not available.
+        /// </summary>
+        private static bool TryGetFootprintShape(Collider shape, out Mesh mesh, out Matrix4x4 matrix,
+            out Bounds bounds)
+        {
+            mesh = null;
+            matrix = Matrix4x4.identity;
+            bounds = default;
+
+            switch (shape)
+            {
+                case BoxCollider box:
+                    mesh = GetCubeMesh();
+                    matrix = box.transform.localToWorldMatrix
+                        * Matrix4x4.TRS(box.center, Quaternion.identity, box.size);
+                    break;
+
+                case SphereCollider sphere:
+                    mesh = GetSphereMesh();
+                    matrix = sphere.transform.localToWorldMatrix
+                        * Matrix4x4.TRS(sphere.center, Quaternion.identity, Vector3.one * sphere.radius);
+                    break;
+
+                case CapsuleCollider capsule:
+                    mesh = GetCapsuleMesh();
+                    matrix = capsule.transform.localToWorldMatrix
+                        * Matrix4x4.TRS(capsule.center, CapsuleRotation(capsule.direction),
+                            CapsuleScale(capsule.radius, capsule.height));
+                    break;
+
+                case CharacterController controller:
+                    mesh = GetCapsuleMesh();
+                    matrix = controller.transform.localToWorldMatrix
+                        * Matrix4x4.TRS(controller.center, Quaternion.identity,
+                            CapsuleScale(controller.radius, controller.height));
+                    break;
+
+                case WheelCollider wheel:
+                    mesh = GetSphereMesh();
+                    matrix = wheel.transform.localToWorldMatrix
+                        * Matrix4x4.TRS(wheel.center, Quaternion.identity, Vector3.one * wheel.radius);
+                    break;
+
+                case MeshCollider meshCollider when meshCollider.sharedMesh != null:
+                    mesh = meshCollider.sharedMesh;
+                    matrix = meshCollider.transform.localToWorldMatrix;
+                    break;
+
+                case TerrainCollider:
+                    return false;
+
+                default:
+                    // A custom collider subclass has no shape data we can read. Its world
+                    // bounds are still a usable footprint, but only while the collider is
+                    // enabled; a disabled collider reports empty bounds.
+                    if (!TryGetWorldBounds(shape, out bounds))
+                        return false;
+                    mesh = GetCubeMesh();
+                    matrix = Matrix4x4.TRS(bounds.center, Quaternion.identity, bounds.size);
+                    return mesh != null;
+            }
+
+            bounds = GetWorldBounds(matrix);
+            return mesh != null;
+        }
+
+        private static bool TryGetWorldBounds(Collider shape, out Bounds bounds)
+        {
+            bounds = shape.bounds;
+            Vector3 size = bounds.size;
+            return size.x > 1e-5f || size.y > 1e-5f || size.z > 1e-5f;
+        }
+
+        private static Bounds GetWorldBounds(Matrix4x4 matrix)
+        {
+            var size = new Vector3(
+                Mathf.Abs(matrix.m00) + Mathf.Abs(matrix.m01) + Mathf.Abs(matrix.m02),
+                Mathf.Abs(matrix.m10) + Mathf.Abs(matrix.m11) + Mathf.Abs(matrix.m12),
+                Mathf.Abs(matrix.m20) + Mathf.Abs(matrix.m21) + Mathf.Abs(matrix.m22));
+            return new Bounds(matrix.GetColumn(3), size);
+        }
+
+        private static Quaternion CapsuleRotation(int direction)
+        {
+            switch (direction)
+            {
+                case 0: return Quaternion.Euler(0f, 0f, -90f);
+                case 2: return Quaternion.Euler(90f, 0f, 0f);
+                default: return Quaternion.identity;
+            }
+        }
+
+        private static Vector3 CapsuleScale(float radius, float height)
+        {
+            float safeRadius = Mathf.Max(0f, radius);
+            // The built-in capsule mesh is 2 units across and 4 units tall. CapsuleCollider.height
+            // is the total height including both hemispheres, so scale Y by a quarter of it.
+            float totalHeight = Mathf.Max(Mathf.Max(0f, height), safeRadius * 2f);
+            return new Vector3(safeRadius, totalHeight * 0.25f, safeRadius);
+        }
+
+        private static Mesh GetCubeMesh()
+        {
+            if (cubeMesh == null)
+                cubeMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+            return cubeMesh;
+        }
+
+        private static Mesh GetSphereMesh()
+        {
+            if (sphereMesh == null)
+                sphereMesh = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
+            return sphereMesh != null ? sphereMesh : GetCubeMesh();
+        }
+
+        private static Mesh GetCapsuleMesh()
+        {
+            if (capsuleMesh == null)
+                capsuleMesh = Resources.GetBuiltinResource<Mesh>("Capsule.fbx");
+            return capsuleMesh != null ? capsuleMesh : GetCubeMesh();
         }
 
         private void Simulate(float dt, bool captured, Vector2Int offset)
