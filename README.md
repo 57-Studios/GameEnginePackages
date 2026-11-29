@@ -28,7 +28,7 @@ Download the package and import it with **Assets → Import Package → Custom P
 
 | Package | Download |
 |---|---|
-| Deformable Snow | [DeformableSnow-v0.1.3.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-deformable-snow-v0.1.3/DeformableSnow-v0.1.3.unitypackage) |
+| Deformable Snow | [DeformableSnow-v0.2.0.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-deformable-snow-v0.2.0/DeformableSnow-v0.2.0.unitypackage) |
 | Procedural Grass | [ProceduralGrass-v0.1.3.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-procedural-grass-v0.1.3/ProceduralGrass-v0.1.3.unitypackage) |
 | Terrain Prefab Scatter | [TerrainScatter-v0.1.3.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-terrain-scatter-v0.1.3/TerrainScatter-v0.1.3.unitypackage) |
 
@@ -39,7 +39,7 @@ In Unity, open **Window → Package Manager → + → Add package from git URL**
 ### Deformable Snow
 
 ```text
-https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.deformable-snow#unity-deformable-snow-v0.1.3
+https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.deformable-snow#unity-deformable-snow-v0.2.0
 ```
 
 ### Procedural Grass

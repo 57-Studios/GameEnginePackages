@@ -23,8 +23,7 @@ PACKAGES = [
     {
         "id": "com.57studios.deformable-snow",
         "name": "DeformableSnow",
-        # Keep the editor-only PlayMode harness: the editor assembly references it.
-        "exclude": ["Tests/Editor"],
+        "exclude": ["Tests"],
     },
     {
         "id": "com.57studios.procedural-grass",

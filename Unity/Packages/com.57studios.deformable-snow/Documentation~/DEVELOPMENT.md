@@ -834,7 +834,7 @@ Unity 6000.3.14f1, URP 17.3.0, Linux editor, TestBench. Live validation used a t
 ### 4. Validation completed
 
 - **Compile:** `unity command script recompile` completed with `failed=false`, zero errors.
-- **EditMode tests:** `Studios57.DeformableSnow.Editor.Tests` now contains the existing renderer setup tests plus 6 new deformer tests. The assembly compiled and the runner discovered 13 tests, but the run hung before executing any test. The Editor was left for the user to restart; the deformer tests are compiled but **not yet executed**.
+- **EditMode tests:** `Studios57.DeformableSnow.Editor.Tests` now contains the existing renderer setup tests plus 6 new deformer tests. **13/13 passed** after the Editor restart. The earlier attempt hung before executing any test; the suite runs cleanly now.
 - **Live shape validation (GPU readback):** the sphere and capsule checks below were run directly in Play Mode and are the evidence for the shape support. The EditMode API tests remain to be run after the Editor restart.
 - **Sphere live capture:** a 0.5 m `SphereCollider` in a 4 m volume produced `max=1.000`, `centre=1.000`, `edge=1.000`, `corner at ±0.45 m=0.000`, pressed texels ≈ 4,176. A box would have pressed the corner, so the round silhouette is confirmed.
 - **Capsule live capture:** a capsule with `radius=0.5`, `height=2`, `direction=X` in a 6 m volume produced `alongX at 0.8 m=1.000`, `acrossZ at 0.45 m=1.000`, `x=0.9 z=0=1.000`, and `x=0.9 z=0.6=0.000`, confirming the capsule was rotated onto X rather than left upright.
@@ -848,5 +848,4 @@ Unity 6000.3.14f1, URP 17.3.0, Linux editor, TestBench. Live validation used a t
 - **`TerrainCollider` is refused.** A terrain is a surface, not a footprint; drawing its bounds would paint the whole volume.
 - **Mesh colliders do not follow skinned deformation.** `MeshCollider.sharedMesh` is the static mesh. A skinned foot needs a proxy collider or an explicit renderer deformer.
 - **Non-uniform scale on sphere and capsule colliders is approximate.** The capture scales the built-in primitive with the transform, which can produce an ellipsoid where PhysX uses a clamped sphere/capsule.
-- **The new EditMode tests have not executed.** The runner discovered 13 tests and then hung the Editor; the live GPU checks above are the evidence that the capture shapes work. Re-run `Studios57.DeformableSnow.Editor.Tests` after restarting Unity. If it hangs again, remove the stale `Temp/pipeline_test_request.json` run state and retry.
 - Next smallest safe task: add a scene gizmo that draws the resolved footprint shape and bounds, so the assigned collider is visible before Play Mode.
