@@ -1,57 +1,32 @@
 # 57 Studios Labs — Game Engine Packages
 
-Canonical source for 57 Studios Labs packages. All packages are MIT licensed.
+Canonical source for 57 Studios Labs game-engine packages. All packages are MIT licensed.
 
-- **Workflow and rules:** [`AGENTS.md`](AGENTS.md)
+## Repository layout
+
 - **Unity packages:** [`Unity/Packages/`](Unity/Packages/)
-- **Unreal plugins:** `Unreal/Plugins/` (when the first plugin lands)
-- **Godot addons:** `Godot/addons/` (when the first addon lands)
+- **Unreal plugins:** `Unreal/Plugins/`
+- **Godot addons:** `Godot/addons/`
 - **Build and release tooling:** `tools/`
+- **Workflow and rules:** [`AGENTS.md`](AGENTS.md)
 
-## Current state
+Each package has its own `README.md`, `CHANGELOG.md`, and `LICENSE.md` in its folder. See those for package-specific details.
 
-The first three Unity packages are migrated and are consumed locally by the TestBench project:
+## Installing a Unity package
 
-- `com.57studios.deformable-snow` — MIT, 16 EditMode tests passing
-- `com.57studios.procedural-grass` — MIT, 1 EditMode smoke test passing
-- `com.57studios.terrain-scatter` — MIT, 2 EditMode tests passing
+### Option A — Import into `Assets/` (editable)
 
-The old `Assets/57Studios` copies have been removed. TestBench references the repository packages through its `Packages/manifest.json`.
+Download the package's `.unitypackage` from its GitHub Release and import it with **Assets → Import Package → Custom Package**. Files land under `Assets/57Studios/<Package>/`.
 
-## Install
-
-There are two install paths. They put files in different places.
-
-### Option A — Import into `Assets/` (editable `.unitypackage`)
-
-Download the package and import it with **Assets → Import Package → Custom Package**. The files land under `Assets/57Studios/<Package>/`.
-
-| Package | Download |
-|---|---|
-| Deformable Snow | [DeformableSnow-v0.2.0.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-deformable-snow-v0.2.0/DeformableSnow-v0.2.0.unitypackage) |
-| Procedural Grass | [ProceduralGrass-v0.1.3.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-procedural-grass-v0.1.3/ProceduralGrass-v0.1.3.unitypackage) |
-| Terrain Prefab Scatter | [TerrainScatter-v0.1.3.unitypackage](https://github.com/57-Studios/GameEnginePackages/releases/download/unity-terrain-scatter-v0.1.3/TerrainScatter-v0.1.3.unitypackage) |
-
-### Option B — UPM Git URL (installs under `Packages/`, read-only)
+### Option B — UPM Git URL (read-only)
 
 In Unity, open **Window → Package Manager → + → Add package from git URL**:
 
-### Deformable Snow
-
 ```text
-https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.deformable-snow#unity-deformable-snow-v0.2.0
+https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.<package>#unity-<package>-vX.Y.Z
 ```
 
-### Procedural Grass
-
-```text
-https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.procedural-grass#unity-procedural-grass-v0.1.3
-```
-
-### Terrain Prefab Scatter
-
-```text
-https://github.com/57-Studios/GameEnginePackages.git?path=/Unity/Packages/com.57studios.terrain-scatter#unity-terrain-scatter-v0.1.3
-```
-
-UPM packages do **not** import into `Assets/`; Unity caches them under `Library/PackageCache` and shows them under `Packages/`. Do not point users at `main`. Use tags. The `?path=` parameter must come before `#tag`.
+- Replace `<package>` with the package's short name and `X.Y.Z` with its current version.
+- Use a release tag, not `main`.
+- The `?path=` parameter must come before `#tag`.
+- UPM packages install under `Packages/` (cached in `Library/PackageCache`), not `Assets/`.
