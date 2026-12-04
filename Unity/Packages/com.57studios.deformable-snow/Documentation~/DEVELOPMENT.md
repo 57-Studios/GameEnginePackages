@@ -38,6 +38,7 @@ This file is the living handoff record. Update it whenever a decision, measureme
 - Validation used a clean local UPM project in Unity 6000.3.14f1 with URP 17.3.0 on Windows and Direct3D 11 (RTX 3060 Laptop GPU). All 17 EditMode tests passed. At 128 × 128, a synthetic scene with an exposed excluded mesh and an excluded mesh hidden behind a wall kept the exposed mesh clear and the wall snow-covered in both perspective and orthographic renders.
 - The same 128 × 128 GPU check captured two mirrored concave stamps in one following volume, including a probe outside the player hierarchy. Both occupied 583 pixels and the mirrored masks matched pixel for pixel. [Raw capture mask](SoleProfileCapture.png).
 - The exclusion pass covers opaque render queues. The PNG tracer fills interior tread gaps and expects one footprint per image. Mobile player and gameplay-scene validation remain open.
+- Release cross-check on the Linux editor in TestBench (same Unity 6000.3.14f1 / URP 17.3.0): clean compile and 25/25 EditMode tests across the three testables, including the three follower and six footprint tests added here.
 
 ## 2026-12-04 Split tread tracing follow-up
 
