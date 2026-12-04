@@ -44,6 +44,11 @@ This file is the living handoff record. Update it whenever a decision, measureme
 - `Editor/SnowFootprintTrace.cs` crops blank margins before resampling and joins the left and right edges of substantial tread blocks. Narrow rows inside the sole can be caused by a single visible lug, so their missing edges are estimated from surrounding rows. A continuous silhouette still uses its exact contour.
 - Unity 6000.3.14f1 traced the supplied 2000 × 1441 boot print from heel to toe with a width-to-length ratio of 0.395. The original trace returned one tread block with a ratio of 1.796. Regression tests cover split treads, an isolated lug in the heel gap, and speckle for both transparent and white backgrounds.
 
+## 2026-12-04 Nested character follower
+
+- `Runtime/DeformableSnowFollower.cs` resolves the follow target when enabled. A follower on a stationary wrapper uses its single nested CharacterController when present. A serialized target takes precedence for custom movement hierarchies. This covers TestBench's wrapper prefab, whose nested PlayerArmature moves while the wrapper stays at spawn.
+- A Direct3D 11 smoke check in Unity 6000.3.14f1 / URP 17.3.0 used a flat surface, a stationary wrapper, and a moving sole probe. At 256 × 256 capture resolution, the wrapper anchor stopped producing new stamps beyond the 8 m half-width. The controller anchor captured a 33-pixel stamp at each sampled point, including (24, 0, 12) and (-22, 0, -14) metres. The 16 m window still limits retention of previous prints.
+
 ## 2026-11-19 research entry
 
 - Created `Assets/57Studios/DeformableSnow/` with `README.md`, `Documentation/RESEARCH.md`, `Documentation/ImplementationPlan.md`, and this record.
