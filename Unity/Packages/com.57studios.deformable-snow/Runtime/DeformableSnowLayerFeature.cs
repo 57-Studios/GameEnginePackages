@@ -25,7 +25,7 @@ namespace Studios57.DeformableSnow
     public sealed class DeformableSnowLayerFeature : ScriptableRendererFeature
     {
         private const string ShaderName = "57Studios/DeformableSnow/Layer";
-        private const string SolidShaderName = "Hidden/57Studios/DeformableSnowSolid";
+        private const string SolidShaderResource = "DeformableSnowSolid";
         internal const string NormalsKeyword = "_SNOW_LAYER_NORMALS";
 
         [Tooltip("Material holding the snow appearance. The feature copies its values every frame, so the asset stays the single source of truth.")]
@@ -91,7 +91,7 @@ namespace Studios57.DeformableSnow
                 Instances.Add(this);
 
             Shader layerShader = Shader.Find(ShaderName);
-            solidShader = Shader.Find(SolidShaderName);
+            solidShader = Resources.Load<Shader>(SolidShaderResource);
             if (layerShader == null)
                 return;
 
@@ -218,17 +218,19 @@ namespace Studios57.DeformableSnow
 
                 // ------------------------------------------------------------ exclusion mask
                 TextureHandle exclusion = TextureHandle.nullHandle;
-                bool wantMask = exclusionMaterial != null && exclusionMask != 0;
+                bool wantMask = exclusionMaterial != null && exclusionMask != 0 &&
+                    resourceData.cameraDepthTexture.IsValid();
                 if (wantMask)
                 {
-                    var maskDesc = new TextureDesc(sourceDesc.width, sourceDesc.height)
-                    {
-                        name = "DeformableSnowExclusion",
-                        colorFormat = GraphicsFormat.R8_UNorm,
-                        clearBuffer = true,
-                        clearColor = Color.black,
-                        filterMode = FilterMode.Point
-                    };
+                    var maskDesc = sourceDesc;
+                    maskDesc.name = "DeformableSnowExclusion";
+                    maskDesc.colorFormat = GraphicsFormat.R8_UNorm;
+                    maskDesc.depthBufferBits = DepthBits.None;
+                    maskDesc.msaaSamples = MSAASamples.None;
+                    maskDesc.bindTextureMS = false;
+                    maskDesc.clearBuffer = true;
+                    maskDesc.clearColor = Color.black;
+                    maskDesc.filterMode = FilterMode.Point;
                     exclusion = renderGraph.CreateTexture(maskDesc);
 
                     var drawingSettings = CreateDrawingSettings(cameraData.camera, exclusionMaterial);
@@ -241,6 +243,7 @@ namespace Studios57.DeformableSnow
                     {
                         passData.rendererList = rendererList;
                         builder.UseRendererList(rendererList);
+                        builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
                         builder.SetRenderAttachment(exclusion, 0, AccessFlags.Write);
                         builder.AllowPassCulling(false);
                         builder.SetRenderFunc((MaskPassData data, RasterGraphContext context) =>

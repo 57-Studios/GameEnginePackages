@@ -12,6 +12,9 @@ namespace Studios57.DeformableSnow.Editor
     {
         public GameObject Prefab;
         public List<Transform> FootBones = new List<Transform> { null, null };
+        public SnowSoleProfile SoleProfile;
+        public bool UpdateExistingFootprints;
+        public List<bool> MirrorSole = new List<bool> { false, true };
         public bool AddFollower;
         public bool Expanded = true;
     }
@@ -39,7 +42,7 @@ namespace Studios57.DeformableSnow.Editor
 
         internal static bool Apply(IReadOnlyList<DeformableSnowCharacterSettings> characters, out string report)
         {
-            var targets = new Dictionary<string, (List<int[]> BonePaths, bool AddFollower)>();
+            var targets = new Dictionary<string, (List<int[]> BonePaths, DeformableSnowCharacterSettings Settings)>();
             for (int i = 0; i < characters.Count; i++)
             {
                 DeformableSnowCharacterSettings character = characters[i];
@@ -77,7 +80,7 @@ namespace Studios57.DeformableSnow.Editor
                     }
                     paths.Add(GetBonePath(bone, root));
                 }
-                targets.Add(path, (paths, character.AddFollower));
+                targets.Add(path, (paths, character));
             }
 
             if (targets.Count == 0)
@@ -92,9 +95,9 @@ namespace Studios57.DeformableSnow.Editor
             {
                 try
                 {
-                    var (paths, addFollower) = target.Value;
-                    int added = AddFootprints(target.Key, paths, addFollower, out bool followerAdded);
-                    summary.AppendLine($"{target.Key} — {added} added, {paths.Count - added} already set up."
+                    var (paths, settings) = target.Value;
+                    var (added, updated, followerAdded) = AddFootprints(target.Key, paths, settings);
+                    summary.AppendLine($"{target.Key} — {added} added, {updated} updated, {paths.Count - added - updated} preserved."
                         + (followerAdded ? " Added a following snow volume." : ""));
                 }
                 catch (Exception exception)
@@ -115,7 +118,8 @@ namespace Studios57.DeformableSnow.Editor
             return indices.ToArray();
         }
 
-        private static int AddFootprints(string path, List<int[]> bonePaths, bool addFollower, out bool followerAdded)
+        private static (int Added, int Updated, bool FollowerAdded) AddFootprints(string path,
+            List<int[]> bonePaths, DeformableSnowCharacterSettings settings)
         {
             GameObject contents = PrefabUtility.LoadPrefabContents(path);
             try
@@ -125,26 +129,37 @@ namespace Studios57.DeformableSnow.Editor
                     names.Add(transform.name);
 
                 int added = 0;
-                foreach (int[] bonePath in bonePaths)
+                int updated = 0;
+                for (int slot = 0; slot < bonePaths.Count; slot++)
                 {
                     Transform bone = contents.transform;
-                    foreach (int index in bonePath)
+                    foreach (int index in bonePaths[slot])
                         bone = bone.GetChild(index);
-                    if (AddFootprint(bone, contents.transform.rotation, names))
+                    bool mirrored = slot < settings.MirrorSole.Count ? settings.MirrorSole[slot] : slot == 1;
+                    var existing = FindExistingFootprint(bone);
+                    if (existing == null)
+                    {
+                        AddFootprint(bone, contents.transform.rotation, names, settings.SoleProfile, mirrored);
                         added++;
+                    }
+                    else if (settings.UpdateExistingFootprints && settings.SoleProfile != null)
+                    {
+                        SetSole(existing, settings.SoleProfile, mirrored, contents.transform.rotation);
+                        updated++;
+                    }
                 }
 
-                followerAdded = addFollower && !contents.TryGetComponent<DeformableSnowFollower>(out _);
+                bool followerAdded = settings.AddFollower && !contents.TryGetComponent<DeformableSnowFollower>(out _);
                 if (followerAdded)
                     contents.AddComponent<DeformableSnowFollower>();
 
-                if (added > 0 || followerAdded)
+                if (added > 0 || updated > 0 || followerAdded)
                 {
                     PrefabUtility.SaveAsPrefabAsset(contents, path, out bool saved);
                     if (!saved)
                         throw new InvalidOperationException("Unity could not save the prefab.");
                 }
-                return added;
+                return (added, updated, followerAdded);
             }
             finally
             {
@@ -152,15 +167,20 @@ namespace Studios57.DeformableSnow.Editor
             }
         }
 
-        private static bool AddFootprint(Transform bone, Quaternion characterRotation, HashSet<string> names)
+        private static DeformableSnowDeformer FindExistingFootprint(Transform bone)
         {
             foreach (Transform child in bone)
             {
-                if (child.TryGetComponent(out DeformableSnowDeformer deformer)
-                    && deformer.Footprint != null && deformer.Footprint.transform == child)
-                    return false;
+                if (child.TryGetComponent(out DeformableSnowDeformer deformer) &&
+                    (deformer.SoleProfile != null || (deformer.Footprint != null && deformer.Footprint.transform == child)))
+                    return deformer;
             }
+            return null;
+        }
 
+        private static void AddFootprint(Transform bone, Quaternion characterRotation, HashSet<string> names,
+            SnowSoleProfile profile, bool mirrored)
+        {
             string stem = FootprintPrefix + bone.name;
             string name = stem;
             for (int suffix = 2; !names.Add(name); suffix++)
@@ -169,16 +189,51 @@ namespace Studios57.DeformableSnow.Editor
             var probe = new GameObject(name);
             probe.transform.SetParent(bone, false);
             probe.transform.rotation = characterRotation;
+            var deformer = probe.AddComponent<DeformableSnowDeformer>();
+            if (profile != null)
+            {
+                SetSole(deformer, profile, mirrored, characterRotation);
+                return;
+            }
+
             var box = probe.AddComponent<BoxCollider>();
             box.enabled = false;
-            box.center = probe.transform.InverseTransformVector(characterRotation * DefaultOffset);
-            box.size = new Vector3(
-                DefaultSize.x / AxisScale(probe.transform, Vector3.right),
-                DefaultSize.y / AxisScale(probe.transform, Vector3.up),
-                DefaultSize.z / AxisScale(probe.transform, Vector3.forward));
-            probe.AddComponent<DeformableSnowDeformer>().SetFootprint(box);
-            return true;
+            box.center = DefaultCenter(probe.transform, characterRotation);
+            box.size = LocalSize(probe.transform);
+            deformer.SetFootprint(box);
         }
+
+        private static void SetSole(DeformableSnowDeformer deformer, SnowSoleProfile profile,
+            bool mirrored, Quaternion characterRotation)
+        {
+            if (deformer.SoleProfile != null)
+            {
+                deformer.SetSoleProfile(profile, mirrored);
+                return;
+            }
+
+            Transform probe = deformer.transform;
+            Vector3 center = DefaultCenter(probe, characterRotation);
+            Vector3 size = LocalSize(probe);
+            size.x *= profile.Aspect / SnowSoleProfile.DefaultAspect;
+            if (deformer.Footprint is BoxCollider box && box.transform == probe)
+            {
+                center = box.center;
+                size = box.size;
+            }
+            else if (deformer.Footprint is SphereCollider sphere && sphere.transform == probe)
+                center = sphere.center;
+
+            deformer.SetSole(profile, center, size, mirrored);
+        }
+
+        private static Vector3 DefaultCenter(Transform probe, Quaternion characterRotation)
+            => probe.InverseTransformVector(characterRotation * DefaultOffset);
+
+        private static Vector3 LocalSize(Transform probe) => new Vector3(
+            DefaultSize.x / AxisScale(probe, Vector3.right),
+            DefaultSize.y / AxisScale(probe, Vector3.up),
+            DefaultSize.z / AxisScale(probe, Vector3.forward));
 
         private static float AxisScale(Transform transform, Vector3 axis)
             => Mathf.Max(0.0001f, transform.TransformVector(axis).magnitude);

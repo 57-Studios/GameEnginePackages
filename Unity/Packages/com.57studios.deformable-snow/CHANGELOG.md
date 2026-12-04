@@ -2,6 +2,19 @@
 
 All notable changes to this package are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Trace a PNG in the **Characters** tab to create a reusable sole profile. Preview and refine the outline, mirror it per foot, and apply it to prefab probes without adding colliders.
+- **Add Character Layers** fills the renderer exclusion mask from matching layer names in the current project.
+- Player-following volumes capture nearby sole and collider probes, including NPC footprints.
+
+### Fixed
+
+- The snow exclusion mask respects camera depth, so hidden character geometry no longer cuts silhouettes out of foreground snow. The mask shader is included in player builds.
+- Declared the Vehicles module required by the existing wheel footprint support in clean UPM projects.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

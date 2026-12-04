@@ -150,7 +150,7 @@ namespace Studios57.DeformableSnow
                 BakeTerrainReference();
         }
 
-        /// <summary>Tracks a character and uses the given collision layers as the ground for its footprint boxes.</summary>
+        /// <summary>Tracks a character and uses the given collision layers as the ground for nearby footprints.</summary>
         public void Follow(Transform target, LayerMask groundLayers)
         {
             followTarget = target;
@@ -416,10 +416,18 @@ namespace Studios57.DeformableSnow
                 if (deformer == null)
                     continue;
 
+                if (deformer.SoleProfile != null)
+                {
+                    Matrix4x4 matrix = deformer.SoleMatrix;
+                    Bounds bounds = GetWorldBounds(matrix);
+                    if (bounds.Intersects(captureBounds))
+                        CaptureFootprint(deformer.SoleProfile.GetMesh(), matrix, bounds);
+                    continue;
+                }
+
                 if (deformer.Footprint != null)
                 {
-                    if (followTarget == null || deformer.transform.IsChildOf(followTarget))
-                        CaptureFootprint(deformer.Footprint, captureBounds);
+                    CaptureCollider(deformer.Footprint, captureBounds);
                     continue;
                 }
 
@@ -448,16 +456,19 @@ namespace Studios57.DeformableSnow
             Graphics.ExecuteCommandBuffer(captureCommands);
         }
 
-        private void CaptureFootprint(Collider shape, Bounds captureBounds)
+        private void CaptureCollider(Collider shape, Bounds captureBounds)
         {
             if (shape == null || !shape.gameObject.activeInHierarchy)
                 return;
 
             if (!TryGetFootprintShape(shape, out Mesh mesh, out Matrix4x4 matrix, out Bounds bounds))
                 return;
-            if (!bounds.Intersects(captureBounds))
-                return;
+            if (bounds.Intersects(captureBounds))
+                CaptureFootprint(mesh, matrix, bounds);
+        }
 
+        private void CaptureFootprint(Mesh mesh, Matrix4x4 matrix, Bounds bounds)
+        {
             Vector4 groundPlane = Vector4.zero;
             if (followTarget != null)
             {

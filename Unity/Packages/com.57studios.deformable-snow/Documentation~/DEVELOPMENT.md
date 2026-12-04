@@ -19,7 +19,7 @@ This file is the living handoff record. Update it whenever a decision, measureme
 | Implementation | **Screen-space layer and heightfield deformation implemented**; setup configures the active URP renderer. |
 | Active phase | **Phase 2** — trail readability at gameplay distance, then fragment cost |
 | Setup | **57Studios → Deformable Snow Setup** (`Editor/DeformableSnowSetupWindow.cs`). Setup configures the active URP renderer and its snow layer; scene volumes are optional. |
-| Deformer shapes | Any `Collider`: box, sphere, capsule, character, wheel, and mesh keep their shape; other enabled collider types use their world bounds. |
+| Deformer shapes | PNG-traced sole profiles, renderer hierarchies, or any `Collider`: box, sphere, capsule, character, wheel, and mesh keep their shape; other enabled collider types use their world bounds. |
 | Render pipeline | URP 17.3.0 (`PC_RPAsset` active in TestBench; `Mobile_RPAsset` also present) |
 | Unity version | 6000.3.14f1 |
 | First surface | **Unity Terrain** (`/Terrain`, 500 × 500 m) — confirmed by user |
@@ -29,6 +29,15 @@ This file is the living handoff record. Update it whenever a decision, measureme
 | Benchmark scene | `Assets/NatureManufacture Assets/River Auto Material/Demo/URP RAM 2019 Demo Mobile.unity` |
 | Test device | RTX 3060 Laptop 6 GB, i7-11800H, 16 GB, Windows 10, 1920 × 1080 |
 | Frame-time budget | Approved: ≤ +1.0 ms GPU at 1080p, 1024² heightfield — re-validate on the benchmark route. |
+
+## 2026-12-04 PNG footprints and character exclusion
+
+- `Editor/DeformableSnowSetupWindow.cs`, `Editor/DeformableSnowCharacterSetup.cs`, `Editor/SnowFootprintTrace.cs` and `Editor/SnowFootprintEditor.cs` integrate PNG tracing, outline editing, per-foot mirroring and prefab application under **Characters**. The trace keeps the largest outer silhouette, including concave edges. Profiles retain source proportions for newly generated probes.
+- `Runtime/SnowSoleProfile.cs` and `Runtime/SnowSoleMesh.cs` cache a capture mesh per sole profile. `Runtime/DeformableSnowDeformer.cs` and `Runtime/DeformableSnowVolume.cs` capture this mesh using the existing ground contact and heightfield passes. Following volumes capture nearby explicit footprint shapes so one local player volume can record nearby NPC tracks.
+- Changeset 487 showed that the consumer renderer needed depth textures, explicit character and equipment layers, and a local owner’s following volume. **Add Character Layers** helps configure the renderer with project-defined layers. `Runtime/DeformableSnowLayerFeature.cs` and `Shaders/Resources/DeformableSnowSolid.shader` use the camera depth to reject hidden portions of the exclusion silhouette. The shader lives in Resources so the build includes it.
+- Validation used a clean local UPM project in Unity 6000.3.14f1 with URP 17.3.0 on Windows and Direct3D 11 (RTX 3060 Laptop GPU). All 17 EditMode tests passed. At 128 × 128, a synthetic scene with an exposed excluded mesh and an excluded mesh hidden behind a wall kept the exposed mesh clear and the wall snow-covered in both perspective and orthographic renders.
+- The same 128 × 128 GPU check captured two mirrored concave stamps in one following volume, including a probe outside the player hierarchy. Both occupied 583 pixels and the mirrored masks matched pixel for pixel. [Raw capture mask](SoleProfileCapture.png).
+- The exclusion pass covers opaque render queues. The PNG tracer fills interior holes and omits detached shapes below the largest component. Mobile player and gameplay-scene validation remain open.
 
 ## 2026-11-19 research entry
 
