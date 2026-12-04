@@ -100,7 +100,7 @@ Older versions built a volume, test walker, and debug view from the **Snow Terra
 ### Character footsteps
 
 1. Open **Characters**, click **Add Character**, and assign a prefab asset. Use a prefab variant for an imported model.
-2. Click **Create Sole from PNG** and save the traced profile in your project, or assign an existing **Sole Profile**. Use a single connected silhouette with the toe at the top. A transparent background works best. An opaque high-contrast image works when the corners show its background. The tracer fills the outer silhouette of the largest shape.
+2. Click **Create Sole from PNG** and save the traced profile in your project, or assign an existing **Sole Profile**. Crop the image to one footprint with the toe at the top. A transparent background works best. An opaque high-contrast image works when the corners show its background. The tracer follows connected edges and bridges gaps between tread blocks and around the heel, giving you one filled outer shape.
 3. Check the previews in **Edit Sole**. Drag the dots to refine the outline, double-click an edge to add a dot, and click **Save Profile** to update every foot sharing that profile.
 4. Pick the foot bones and check **Mirror** on the opposite foot. The second slot is mirrored by default. Click **Add Footprints to Prefabs** to attach the profile to capture-only probes. Adjust the generated deformer’s **Sole Center** and **Sole Size** in Prefab Mode to fit the boot.
 

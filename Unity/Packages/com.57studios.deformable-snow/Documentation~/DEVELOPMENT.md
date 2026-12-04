@@ -32,12 +32,17 @@ This file is the living handoff record. Update it whenever a decision, measureme
 
 ## 2026-12-04 PNG footprints and character exclusion
 
-- `Editor/DeformableSnowSetupWindow.cs`, `Editor/DeformableSnowCharacterSetup.cs`, `Editor/SnowFootprintTrace.cs` and `Editor/SnowFootprintEditor.cs` integrate PNG tracing, outline editing, per-foot mirroring and prefab application under **Characters**. The trace keeps the largest outer silhouette, including concave edges. Profiles retain source proportions for newly generated probes.
+- `Editor/DeformableSnowSetupWindow.cs`, `Editor/DeformableSnowCharacterSetup.cs`, `Editor/SnowFootprintTrace.cs` and `Editor/SnowFootprintEditor.cs` integrate PNG tracing, outline editing, per-foot mirroring and prefab application under **Characters**. The trace preserves concave edges on solid silhouettes and reconstructs the perimeter of split tread prints. Profiles retain source proportions for newly generated probes.
 - `Runtime/SnowSoleProfile.cs` and `Runtime/SnowSoleMesh.cs` cache a capture mesh per sole profile. `Runtime/DeformableSnowDeformer.cs` and `Runtime/DeformableSnowVolume.cs` capture this mesh using the existing ground contact and heightfield passes. Following volumes capture nearby explicit footprint shapes so one local player volume can record nearby NPC tracks.
 - Changeset 487 showed that the consumer renderer needed depth textures, explicit character and equipment layers, and a local owner’s following volume. **Add Character Layers** helps configure the renderer with project-defined layers. `Runtime/DeformableSnowLayerFeature.cs` and `Shaders/Resources/DeformableSnowSolid.shader` use the camera depth to reject hidden portions of the exclusion silhouette. The shader lives in Resources so the build includes it.
 - Validation used a clean local UPM project in Unity 6000.3.14f1 with URP 17.3.0 on Windows and Direct3D 11 (RTX 3060 Laptop GPU). All 17 EditMode tests passed. At 128 × 128, a synthetic scene with an exposed excluded mesh and an excluded mesh hidden behind a wall kept the exposed mesh clear and the wall snow-covered in both perspective and orthographic renders.
 - The same 128 × 128 GPU check captured two mirrored concave stamps in one following volume, including a probe outside the player hierarchy. Both occupied 583 pixels and the mirrored masks matched pixel for pixel. [Raw capture mask](SoleProfileCapture.png).
-- The exclusion pass covers opaque render queues. The PNG tracer fills interior holes and omits detached shapes below the largest component. Mobile player and gameplay-scene validation remain open.
+- The exclusion pass covers opaque render queues. The PNG tracer fills interior tread gaps and expects one footprint per image. Mobile player and gameplay-scene validation remain open.
+
+## 2026-12-04 Split tread tracing follow-up
+
+- `Editor/SnowFootprintTrace.cs` crops blank margins before resampling and joins the left and right edges of substantial tread blocks. Narrow rows inside the sole can be caused by a single visible lug, so their missing edges are estimated from surrounding rows. A continuous silhouette still uses its exact contour.
+- Unity 6000.3.14f1 traced the supplied 2000 × 1441 boot print from heel to toe with a width-to-length ratio of 0.395. The original trace returned one tread block with a ratio of 1.796. Regression tests cover split treads, an isolated lug in the heel gap, and speckle for both transparent and white backgrounds.
 
 ## 2026-11-19 research entry
 

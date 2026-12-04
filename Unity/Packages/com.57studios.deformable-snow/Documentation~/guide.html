@@ -568,7 +568,7 @@ refill    <span class="tok-com">// height -= refillRate * dt</span></code></pre>
       <ol>
         <li>Open <strong>57Studios → Deformable Snow Setup → Characters</strong> and click <strong>Add Character</strong> for each character prefab. For an imported model, assign a prefab variant.</li>
         <li>Assign the <strong>Character Prefab</strong> and use the searchable <strong>Foot Bones</strong> pickers to select its left and right foot bones. Use <strong>Add Foot Bone</strong> for extra feet.</li>
-        <li>Click <strong>Create Sole from PNG</strong> to trace a sole. Choose a connected silhouette with the toe pointing up and a transparent or high-contrast background. Save the profile, refine it with <strong>Edit Sole</strong>, and check <strong>Mirror</strong> on the opposite foot.</li>
+        <li>Click <strong>Create Sole from PNG</strong> to trace a sole. Crop to one sole with the toe pointing up and a transparent or high-contrast background. The trace follows the outer edge across gaps in the tread. Save the profile, refine it with <strong>Edit Sole</strong>, and check <strong>Mirror</strong> on the opposite foot.</li>
         <li>Exit Prefab Mode and click <strong>Add Footprints to Prefabs</strong>. A sole profile creates a capture probe without a collider. An empty profile field creates a disabled box probe. In Prefab Mode, adjust the generated deformer’s sole centre and size to fit the boot. To apply the profile to an existing probe, enable <strong>Update Existing Footprints</strong>.</li>
       </ol>
       <p>Footsteps appear within a snow deformation volume when the footprint reaches the contact band. Running setup again adds missing footprints and keeps your existing footprint settings.</p>
