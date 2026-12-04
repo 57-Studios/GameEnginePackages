@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Studios57.DeformableSnow
 {
-    /// <summary>Creates a moving deformation volume for the footprint boxes beneath this character.</summary>
+    /// <summary>Creates a moving deformation volume for nearby footprints.</summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("57Studios/Deformable Snow Follower")]
     public sealed class DeformableSnowFollower : MonoBehaviour

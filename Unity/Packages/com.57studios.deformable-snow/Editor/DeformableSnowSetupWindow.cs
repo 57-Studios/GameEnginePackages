@@ -131,6 +131,18 @@ namespace Studios57.DeformableSnow.Editor
                     .ConcatenatedLayersMaskToLayerMask(layerMask);
             }
 
+            int characterLayers = LayerMask.GetMask("Player", "Enemy", "FPS Object", "FPSObject", "BodyPart");
+            using (new EditorGUI.DisabledScope(characterLayers == 0))
+                if (GUILayout.Button(new GUIContent("Add Character Layers",
+                    "Add the Player, Enemy, FPS Object and BodyPart layers defined in this project.")))
+                {
+                    settings.UseExclusionMask = true;
+                    settings.ExclusionLayers = settings.ExclusionLayers.value | characterLayers;
+                }
+
+            if (settings.UseExclusionMask && (settings.ExclusionLayers.value & 1) != 0)
+                EditorGUILayout.HelpBox("Default is excluded. Move character renderers onto dedicated layers if you also want snow on scenery that uses Default.", MessageType.Warning);
+
             settings.InjectInSceneView = EditorGUILayout.Toggle(new GUIContent("Draw in Scene View",
                     "Run the snow composite in the Scene view as well as the Game view."),
                 settings.InjectInSceneView);
@@ -183,7 +195,7 @@ namespace Studios57.DeformableSnow.Editor
 
         private void DrawCharacters()
         {
-            EditorGUILayout.HelpBox("Assign a character prefab and pick its foot bones. Setup saves a footprint box on each selected bone. Adjust the generated BoxCollider in Prefab Mode to fit the sole, or replace it with any other collider type.",
+            EditorGUILayout.HelpBox("Assign a character prefab and pick its foot bones. Trace a PNG for a collider-free sole, or leave Sole Profile empty to create box footprints.",
                 MessageType.Info);
 
             for (int i = 0; i < characters.Count; i++)
@@ -237,9 +249,32 @@ namespace Studios57.DeformableSnow.Editor
             if (error != null && prefab != null)
                 EditorGUILayout.HelpBox(error, MessageType.Warning);
 
+            character.SoleProfile = (SnowSoleProfile)EditorGUILayout.ObjectField("Sole Profile",
+                character.SoleProfile, typeof(SnowSoleProfile), false);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Create Sole from PNG…"))
+                {
+                    var profile = SnowFootprintTrace.CreateProfile();
+                    if (profile != null)
+                    {
+                        character.SoleProfile = profile;
+                        SnowFootprintEditor.Open(profile);
+                    }
+                }
+                using (new EditorGUI.DisabledScope(character.SoleProfile == null))
+                    if (GUILayout.Button("Edit Sole…"))
+                        SnowFootprintEditor.Open(character.SoleProfile);
+            }
+            if (character.SoleProfile != null)
+                character.UpdateExistingFootprints = EditorGUILayout.ToggleLeft("Update Existing Footprints",
+                    character.UpdateExistingFootprints);
+
             character.AddFollower = EditorGUILayout.ToggleLeft(new GUIContent("Add Following Snow Volume",
                 "Enable for a player who should leave tracks while moving between terrains and roads."), character.AddFollower);
             EditorGUILayout.LabelField("Foot Bones", EditorStyles.boldLabel);
+            while (character.MirrorSole.Count < character.FootBones.Count)
+                character.MirrorSole.Add(character.MirrorSole.Count == 1);
             for (int i = 0; i < character.FootBones.Count; i++)
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -262,9 +297,12 @@ namespace Studios57.DeformableSnow.Editor
                             picker.Show(GUILayoutUtility.GetLastRect());
                         }
                     }
+                    if (character.SoleProfile != null)
+                        character.MirrorSole[i] = GUILayout.Toggle(character.MirrorSole[i], "Mirror", GUILayout.Width(60));
                     if (GUILayout.Button("−", GUILayout.Width(24)))
                     {
                         character.FootBones.RemoveAt(i);
+                        character.MirrorSole.RemoveAt(i);
                         break;
                     }
                 }
@@ -299,7 +337,8 @@ namespace Studios57.DeformableSnow.Editor
                 int id = 1;
                 foreach (Transform bone in root.GetComponentsInChildren<Transform>(true))
                 {
-                    if (bone == root || (bone.TryGetComponent<DeformableSnowDeformer>(out var deformer) && deformer.Footprint != null))
+                    if (bone == root || (bone.TryGetComponent<DeformableSnowDeformer>(out var deformer) &&
+                        (deformer.Footprint != null || deformer.SoleProfile != null)))
                         continue;
                     string path = AnimationUtility.CalculateTransformPath(bone.parent, root);
                     string label = path.Length > 0 ? bone.name + "  (" + path + ")" : bone.name;

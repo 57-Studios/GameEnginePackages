@@ -513,7 +513,7 @@ footer{
           <p>Open <strong>57Studios → Deformable Snow Setup</strong>. The <strong>Setup</strong> tab resolves the URP asset and default renderer that are active for the current quality level, and shows both asset paths.</p>
         </li>
         <li>
-          <p>Set <strong>Exclusion Layers</strong> to the layers that must stay clear of snow, usually characters and props. Leave <strong>Use Exclusion Mask</strong> on unless you want every visible surface painted.</p>
+          <p>Enable <strong>Use Exclusion Mask</strong> and select the layers used by opaque character and equipment renderers. <strong>Add Character Layers</strong> adds commonly named character layers defined in your project. Put character meshes on dedicated layers when they share a layer with scenery that should retain snow.</p>
         </li>
         <li>
           <p>Press <strong>Set Up Renderer</strong>.</p>
@@ -568,10 +568,11 @@ refill    <span class="tok-com">// height -= refillRate * dt</span></code></pre>
       <ol>
         <li>Open <strong>57Studios → Deformable Snow Setup → Characters</strong> and click <strong>Add Character</strong> for each character prefab. For an imported model, assign a prefab variant.</li>
         <li>Assign the <strong>Character Prefab</strong> and use the searchable <strong>Foot Bones</strong> pickers to select its left and right foot bones. Use <strong>Add Foot Bone</strong> for extra feet.</li>
-        <li>Exit Prefab Mode for the target prefab, then click <strong>Add Footprints to Prefabs</strong>. The tool saves a child with a <code>BoxCollider</code> and <code>DeformableSnowDeformer</code> under each selected bone. In Prefab Mode, adjust the box centre and size to fit the sole. Physics is disabled on the generated box. Replace or resize it with another collider type when a box does not fit the foot.</li>
+        <li>Click <strong>Create Sole from PNG</strong> to trace a sole. Choose a connected silhouette with the toe pointing up and a transparent or high-contrast background. Save the profile, refine it with <strong>Edit Sole</strong>, and check <strong>Mirror</strong> on the opposite foot.</li>
+        <li>Exit Prefab Mode and click <strong>Add Footprints to Prefabs</strong>. A sole profile creates a capture probe without a collider. An empty profile field creates a disabled box probe. In Prefab Mode, adjust the generated deformer’s sole centre and size to fit the boot. To apply the profile to an existing probe, enable <strong>Update Existing Footprints</strong>.</li>
       </ol>
       <p>Footsteps appear within a snow deformation volume when the footprint reaches the contact band. Running setup again adds missing footprints and keeps your existing footprint settings.</p>
-      <p>For a player who should leave prints across terrain and roads, enable <strong>Add Following Snow Volume</strong> before applying the prefab setup. Set <strong>Ground Layers</strong> on the resulting <code>DeformableSnowFollower</code> to the layers used by the ground and road colliders. The moving volume is 16 m wide and retains prints while they stay within that window.</p>
+      <p>For a player who should leave prints across terrain and roads, enable <strong>Add Following Snow Volume</strong> before applying the prefab setup. Set <strong>Ground Layers</strong> on the resulting <code>DeformableSnowFollower</code> to the layers used by the ground and road colliders. The moving volume is 16 m wide and captures nearby sole and collider probes. Enable it only on the locally owned player in a networked game.</p>
       <h3>Other objects</h3>
       <p>To make an object press into the snow, add a <code>DeformableSnowDeformer</code> component to it or to a parent. Every enabled renderer beneath that object is captured automatically when the deformer has no assigned footprint collider.</p>
 
@@ -713,7 +714,9 @@ boot.AddComponent&lt;<span class="tok-type">DeformableSnowDeformer</span>&gt;();
 
       <div class="api-entry">
         <p class="sig">public Collider Footprint { get; }
-public void SetFootprint(Collider shape)</p>
+public void SetFootprint(Collider shape)
+public SnowSoleProfile SoleProfile { get; }
+public void SetSole(SnowSoleProfile profile, Vector3 center, Vector3 size, bool mirrored)</p>
         <p>Reads or sets the collider drawn into the capture mask. Box, sphere, capsule, character, wheel, and mesh colliders keep their shape. Other collider types fall back to their world bounds, so any enabled collider works. Pass <code>null</code> to resume capturing renderers.</p>
       </div>
 
@@ -833,7 +836,7 @@ public int Mode { get; set; }</p>
       <p>The layer is falling back to per-triangle normals, which means the depth-normals prepass did not run or your terrain shader has no <code>DepthNormals</code> pass. Stock <code>TerrainLit</code> is fine. If you use a custom terrain shader, add the pass.</p>
 
       <h3>Characters are painted white</h3>
-      <p>Set the feature's <em>Exclusion Layers</em> to include your character and prop layers. Anything on those layers is left unpainted.</p>
+      <p>Set the feature's <em>Exclusion Layers</em> to include your character and prop layers. Visible opaque meshes on the selected layers stay clear. The mask checks camera depth so excluded meshes behind a wall do not cut a silhouette out of its snow.</p>
 
       <h3>Prints appear, but not under the feet</h3>
       <p>For a character prefab, check the selected bones and adjust the box centre under each sole. If the whole trail is mirrored around the volume centre, check <code>SetCaptureFlip</code> against the path the character actually walked — a mirrored trail still looks like a trail.</p>
