@@ -108,7 +108,7 @@ Leaving **Sole Profile** empty creates disabled box probes. Existing collider fo
 
 ### Moving volume for the player
 
-Enable **Add Following Snow Volume** in the player’s **Characters** slot before clicking **Add Footprints to Prefabs**, or add **Deformable Snow Follower** to the prefab root. On that component, set **Ground Layers** to the layers used by your walkable terrain and road colliders. It defaults to **Default**.
+Enable **Add Following Snow Volume** in the player’s **Characters** slot before clicking **Add Footprints to Prefabs**, or add **Deformable Snow Follower** to the prefab root. On that component, set **Ground Layers** to the layers used by your walkable terrain and road colliders. It defaults to **Default**. If your player moves on a nested object, the follower can track a single child with a **Character Controller** automatically. Set **Follow Target** to the moving transform for other controller setups or when there are multiple child controllers.
 
 The player gets a 16 m deformation volume in Play Mode. It records nearby sole and collider footprints, including those from NPCs with probes in range. Prints stay at their world positions while inside the window. In a networked game, enable the follower only on the locally owned character so remote prefabs can leave tracks using the local volume.
 
