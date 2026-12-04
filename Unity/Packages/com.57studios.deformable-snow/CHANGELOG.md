@@ -12,6 +12,7 @@ All notable changes to this package are documented in this file.
 
 ### Fixed
 
+- PNG tracing follows the full outline of treaded soles, bridging gaps between tread blocks and between the heel and forefoot.
 - The snow exclusion mask respects camera depth, so hidden character geometry no longer cuts silhouettes out of foreground snow. The mask shader is included in player builds.
 - Declared the Vehicles module required by the existing wheel footprint support in clean UPM projects.
 
