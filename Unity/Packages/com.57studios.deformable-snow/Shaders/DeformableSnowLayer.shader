@@ -51,8 +51,6 @@ Shader "57Studios/DeformableSnow/Layer"
         [Header(Exclusion)]
         // 1 when the exclusion mask is bound. Without it every sample would read the
         // default white texture and the layer would be discarded over its whole extent.
-        _ExclusionEnabled("Exclusion Enabled", Float) = 0
-        _ExclusionTex("Exclusion", 2D) = "black" {}
         [HideInInspector] _AmbientProbe0("Ambient Probe 0", Vector) = (0, 0, 0, 0)
         [HideInInspector] _AmbientProbe1("Ambient Probe 1", Vector) = (0, 0, 0, 0)
         [HideInInspector] _AmbientProbe2("Ambient Probe 2", Vector) = (0, 0, 0, 0)
@@ -101,8 +99,8 @@ Shader "57Studios/DeformableSnow/Layer"
             TEXTURE2D(_DetailTex);
             SAMPLER(sampler_DetailTex);
             // Screen-sized, so it carries the XR array dimension exactly like the scene copy.
-            TEXTURE2D_X(_ExclusionTex);
-            SAMPLER(sampler_ExclusionTex);
+            TEXTURE2D_X_FLOAT(_SnowSurfaceDepthTexture);
+            TEXTURE2D_X_FLOAT(_SnowExcludedDepthTexture);
 
             // These are set per-frame from the feature, not per-material, so they live in the
             // global constant buffer rather than UnityPerMaterial. Declaring them as plain
@@ -127,7 +125,7 @@ Shader "57Studios/DeformableSnow/Layer"
             float _MinimumThickness;
             float _DetailStrength;
             float _DetailScale;
-            float _ExclusionEnabled;
+            float4 _SnowLayerMasks;
             float4 _AmbientProbe0;
             float4 _AmbientProbe1;
             float4 _AmbientProbe2;
@@ -203,13 +201,32 @@ Shader "57Studios/DeformableSnow/Layer"
             #endif
             }
 
+            float EyeDepth(float rawDepth)
+            {
+                return unity_OrthoParams.w > 0.5
+                    ? LinearDepthToEyeDepth(rawDepth)
+                    : LinearEyeDepth(rawDepth, _ZBufferParams);
+            }
+
+            bool MatchesLayerDepth(float maskDepth, float sceneDepth)
+            {
+            #if UNITY_REVERSED_Z
+                if (maskDepth == 0.0)
+                    return false;
+            #else
+                if (maskDepth == 1.0)
+                    return false;
+            #endif
+                return abs(EyeDepth(maskDepth) - sceneDepth) <= max(0.005, sceneDepth * 0.00002);
+            }
+
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float2 uv = input.texcoord;
 
                 float rawDepth = SampleSceneDepth(uv);
-                float eyeDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
+                float eyeDepth = EyeDepth(rawDepth);
                 bool volumeOnly = _VolumeMode > 1.5;
                 half4 scene = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv);
                 if (eyeDepth >= _ProjectionParams.z - 0.01)
@@ -219,7 +236,12 @@ Shader "57Studios/DeformableSnow/Layer"
                     return scene;
                 }
 
-                float3 positionWS = ComputeWorldSpacePosition(uv, rawDepth, unity_MatrixInvVP);
+            #if UNITY_REVERSED_Z
+                float deviceDepth = rawDepth;
+            #else
+                float deviceDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+            #endif
+                float3 positionWS = ComputeWorldSpacePosition(uv, deviceDepth, unity_MatrixInvVP);
                 float3 normalWS = SurfaceNormalWS(uv, positionWS);
                 float2 volumeUV = VolumeUV(positionWS);
                 float heightAboveMin = positionWS.y - _VolumeMin.z;
@@ -236,15 +258,11 @@ Shader "57Studios/DeformableSnow/Layer"
 
                 float cover = saturate(flatSurface * _SnowAmount);
 
-                if (_ExclusionEnabled > 0.5)
-                {
-                    // The mask is a flat silhouette, so it is already a 0-1 coverage value;
-                    // using it directly keeps antialiased silhouette edges soft instead of
-                    // turning them into a hard, crawling cut.
-                    float excluded = SAMPLE_TEXTURE2D_X(_ExclusionTex, sampler_PointClamp, uv).r;
-                    cover *= saturate(1.0 - excluded);
-                }
-                if (cover <= 0.001)
+                bool included = _SnowLayerMasks.x < 0.5 || MatchesLayerDepth(
+                    SAMPLE_TEXTURE2D_X(_SnowSurfaceDepthTexture, sampler_PointClamp, uv).r, eyeDepth);
+                bool excluded = _SnowLayerMasks.y > 0.5 && MatchesLayerDepth(
+                    SAMPLE_TEXTURE2D_X(_SnowExcludedDepthTexture, sampler_PointClamp, uv).r, eyeDepth);
+                if (!included || excluded || cover <= 0.001)
                 {
                     if (volumeOnly)
                         discard;
