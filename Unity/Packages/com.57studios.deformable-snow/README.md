@@ -51,7 +51,6 @@ Packages/com.57studios.deformable-snow/
   Compute/                      # BlurH, BlurV, Accumulate, Visualize
   Shaders/
     DeformableSnowLayer.shader          # Depth -> world pos -> coverage -> relief -> slush
-    Resources/DeformableSnowSolid.shader          # Exclusion mask override
     Resources/DeformableSnowCapture.shader
   Materials/                    # PackedSlush.mat - the single source of truth for appearance
   Editor/                       # 57Studios -> Deformable Snow Setup window
@@ -84,6 +83,12 @@ Open **57Studios → Deformable Snow Setup** and use the **Setup** tab.
 Setup edits the renderer asset, not the scene. Turn **Save renderer assets** off to inspect the change before saving. **Remove Deformable Snow Layer** takes the feature back off the active renderer; the shared material stays.
 
 Only the renderer used by the current quality level is configured. If another quality level uses a different URP asset or renderer, switch to it and run setup again.
+
+### Surface and exclusion layers
+
+Set **Surface Layers** on the **Deformable Snow Layer** renderer feature to limit coverage to selected opaque layers. **Nothing** allows all eligible opaque layers. With **Use Exclusion Mask** enabled, **Exclusion Layers** takes priority over an overlapping surface selection.
+
+The layer filters use each material's URP depth or depth-normals pass. Custom shaders with wind or alpha clipping should reproduce those effects in their depth pass so the mask follows the visible surface.
 
 ### Volumes and footprints
 

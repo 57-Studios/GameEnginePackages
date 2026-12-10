@@ -16,22 +16,22 @@ namespace Studios57.DeformableSnow
     /// Deformation still comes from <see cref="DeformableSnowVolume"/>: the heightfield supplies
     /// relief and the wet/compacted blend. Only the coverage decision moved to screen space.
     ///
-    /// Depth is already required by the active pipeline asset, so this adds no prepass. Normals
-    /// come from the derivative of the reconstructed world position rather than the normal
-    /// texture, because requesting normals in Forward would force a full DepthNormals pass that
-    /// re-renders every opaque object.
+    /// Camera depth locates the visible surface. Optional layer masks compare that depth
+    /// against the selected layers rendered with their own material depth passes.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class DeformableSnowLayerFeature : ScriptableRendererFeature
     {
         private const string ShaderName = "57Studios/DeformableSnow/Layer";
-        private const string SolidShaderResource = "DeformableSnowSolid";
         internal const string NormalsKeyword = "_SNOW_LAYER_NORMALS";
 
         [Tooltip("Material holding the snow appearance. The feature copies its values every frame, so the asset stays the single source of truth.")]
         [SerializeField] private Material appearanceMaterial;
 
-        [Tooltip("Objects on these layers are never painted with snow. Characters and props belong here; the terrain must not.")]
+        [Tooltip("Limits snow to these opaque layers. Nothing allows all opaque layers.")]
+        [SerializeField] private LayerMask surfaceLayers;
+
+        [Tooltip("Keeps snow off these layers, including layers also selected under Surface Layers.")]
         [SerializeField] private LayerMask exclusionLayers;
 
         [Tooltip("Draw the exclusion mask. Turn off to confirm the mask is what keeps objects clear of snow.")]
@@ -39,9 +39,7 @@ namespace Studios57.DeformableSnow
 
         [SerializeField] private bool injectInSceneView = true;
 
-        private Shader solidShader;
         private Material layerMaterial;
-        private Material exclusionMaterial;
         private SnowLayerPass pass;
 
         private bool layerEnabled = true;
@@ -91,7 +89,6 @@ namespace Studios57.DeformableSnow
                 Instances.Add(this);
 
             Shader layerShader = Shader.Find(ShaderName);
-            solidShader = Resources.Load<Shader>(SolidShaderResource);
             if (layerShader == null)
                 return;
 
@@ -99,12 +96,6 @@ namespace Studios57.DeformableSnow
             {
                 layerMaterial = CoreUtils.CreateEngineMaterial(layerShader);
                 layerMaterial.hideFlags = HideFlags.HideAndDontSave;
-            }
-
-            if (solidShader != null && exclusionMaterial == null)
-            {
-                exclusionMaterial = CoreUtils.CreateEngineMaterial(solidShader);
-                exclusionMaterial.hideFlags = HideFlags.HideAndDontSave;
             }
 
             pass ??= new SnowLayerPass();
@@ -129,8 +120,8 @@ namespace Studios57.DeformableSnow
             if (cameraType == CameraType.SceneView && !injectInSceneView)
                 return;
 
-            pass.Setup(layerMaterial, useExclusionMask ? exclusionMaterial : null,
-                useExclusionMask ? exclusionLayers.value : 0, appearanceMaterial);
+            int excludedLayers = useExclusionMask ? exclusionLayers.value : 0;
+            pass.Setup(layerMaterial, surfaceLayers.value, excludedLayers, appearanceMaterial);
             renderer.EnqueuePass(pass);
         }
 
@@ -138,9 +129,7 @@ namespace Studios57.DeformableSnow
         {
             Instances.Remove(this);
             CoreUtils.Destroy(layerMaterial);
-            CoreUtils.Destroy(exclusionMaterial);
             layerMaterial = null;
-            exclusionMaterial = null;
         }
 
         private sealed class SnowLayerPass : ScriptableRenderPass
@@ -164,16 +153,24 @@ namespace Studios57.DeformableSnow
                 public Material appearance;
                 public bool useNormals;
                 public TextureHandle sceneCopy;
-                public TextureHandle exclusion;
+                public TextureHandle surfaceDepth;
+                public TextureHandle excludedDepth;
                 public readonly List<VolumeDraw> volumes = new List<VolumeDraw>();
                 public Texture detailTexture;
                 public Vector4[] ambientProbe;
             }
 
             private Material layerMaterial;
-            private Material exclusionMaterial;
             private Material appearanceSource;
-            private int exclusionMask;
+            private int surfaceLayerMask;
+            private int excludedLayerMask;
+
+            private static readonly ShaderTagId DepthOnlyTag = new ShaderTagId("DepthOnly");
+            private static readonly ShaderTagId DepthNormalsTag = new ShaderTagId("DepthNormals");
+            private static readonly ShaderTagId DepthNormalsOnlyTag = new ShaderTagId("DepthNormalsOnly");
+            private static readonly int LayerMasksId = Shader.PropertyToID("_SnowLayerMasks");
+            private static readonly int SurfaceDepthId = Shader.PropertyToID("_SnowSurfaceDepthTexture");
+            private static readonly int ExcludedDepthId = Shader.PropertyToID("_SnowExcludedDepthTexture");
 
             private static readonly int BlitTextureId = Shader.PropertyToID("_BlitTexture");
             private static readonly int BlitScaleBiasId = Shader.PropertyToID("_BlitScaleBias");
@@ -191,11 +188,11 @@ namespace Studios57.DeformableSnow
                 profilingSampler = new ProfilingSampler("Deformable Snow Layer");
             }
 
-            public void Setup(Material material, Material solid, int layerMask, Material appearance)
+            public void Setup(Material material, int surfaceLayers, int excludedLayers, Material appearance)
             {
                 layerMaterial = material;
-                exclusionMaterial = solid;
-                exclusionMask = layerMask;
+                surfaceLayerMask = surfaceLayers;
+                excludedLayerMask = excludedLayers;
                 appearanceSource = appearance;
             }
 
@@ -206,7 +203,7 @@ namespace Studios57.DeformableSnow
 
                 var cameraData = frameData.Get<UniversalCameraData>();
                 var resourceData = frameData.Get<UniversalResourceData>();
-                if (resourceData.isActiveTargetBackBuffer)
+                if (resourceData.isActiveTargetBackBuffer || !resourceData.cameraDepthTexture.IsValid())
                     return;
 
                 var source = resourceData.activeColorTexture;
@@ -216,40 +213,10 @@ namespace Studios57.DeformableSnow
                 var renderingData = frameData.Get<UniversalRenderingData>();
                 var sourceDesc = renderGraph.GetTextureDesc(source);
 
-                // ------------------------------------------------------------ exclusion mask
-                TextureHandle exclusion = TextureHandle.nullHandle;
-                bool wantMask = exclusionMaterial != null && exclusionMask != 0 &&
-                    resourceData.cameraDepthTexture.IsValid();
-                if (wantMask)
-                {
-                    var maskDesc = sourceDesc;
-                    maskDesc.name = "DeformableSnowExclusion";
-                    maskDesc.colorFormat = GraphicsFormat.R8_UNorm;
-                    maskDesc.depthBufferBits = DepthBits.None;
-                    maskDesc.msaaSamples = MSAASamples.None;
-                    maskDesc.bindTextureMS = false;
-                    maskDesc.clearBuffer = true;
-                    maskDesc.clearColor = Color.black;
-                    maskDesc.filterMode = FilterMode.Point;
-                    exclusion = renderGraph.CreateTexture(maskDesc);
-
-                    var drawingSettings = CreateDrawingSettings(cameraData.camera, exclusionMaterial);
-                    var filteringSettings = new FilteringSettings(RenderQueueRange.opaque, exclusionMask);
-                    var rendererListParams = new RendererListParams(renderingData.cullResults, drawingSettings, filteringSettings);
-                    var rendererList = renderGraph.CreateRendererList(rendererListParams);
-
-                    using (var builder = renderGraph.AddRasterRenderPass<MaskPassData>(
-                        "Deformable Snow Exclusion", out var passData, profilingSampler))
-                    {
-                        passData.rendererList = rendererList;
-                        builder.UseRendererList(rendererList);
-                        builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
-                        builder.SetRenderAttachment(exclusion, 0, AccessFlags.Write);
-                        builder.AllowPassCulling(false);
-                        builder.SetRenderFunc((MaskPassData data, RasterGraphContext context) =>
-                            context.cmd.DrawRendererList(data.rendererList));
-                    }
-                }
+                var surfaceDepth = RecordLayerDepth(renderGraph, renderingData, cameraData, sourceDesc,
+                    surfaceLayerMask, "Deformable Snow Surface Depth");
+                var excludedDepth = RecordLayerDepth(renderGraph, renderingData, cameraData, sourceDesc,
+                    excludedLayerMask, "Deformable Snow Excluded Depth");
 
                 // ------------------------------------------------------------ composite
                 // The pass reads the scene colour and writes it back, so it needs a copy: a
@@ -271,18 +238,20 @@ namespace Studios57.DeformableSnow
                     // cleared texture and every surface would shade as a flat facet.
                     passData.useNormals = resourceData.cameraNormalsTexture.IsValid();
                     passData.sceneCopy = sceneCopy;
-                    passData.exclusion = exclusion;
+                    passData.surfaceDepth = surfaceDepth;
+                    passData.excludedDepth = excludedDepth;
                     CollectVisibleVolumes(cameraData.camera, passData.volumes);
                     passData.detailTexture = SnowDetailTexture.Get();
                     passData.ambientProbe = PackAmbientProbe(RenderSettings.ambientProbe);
 
                     builder.UseTexture(sceneCopy, AccessFlags.Read);
-                    if (exclusion.IsValid())
-                        builder.UseTexture(exclusion, AccessFlags.Read);
+                    if (surfaceDepth.IsValid())
+                        builder.UseTexture(surfaceDepth, AccessFlags.Read);
+                    if (excludedDepth.IsValid())
+                        builder.UseTexture(excludedDepth, AccessFlags.Read);
                     if (resourceData.cameraNormalsTexture.IsValid())
                         builder.UseTexture(resourceData.cameraNormalsTexture, AccessFlags.Read);
-                    if (resourceData.cameraDepthTexture.IsValid())
-                        builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
+                    builder.UseTexture(resourceData.cameraDepthTexture, AccessFlags.Read);
                     if (resourceData.mainShadowsTexture.IsValid())
                         builder.UseTexture(resourceData.mainShadowsTexture, AccessFlags.Read);
                     builder.SetRenderAttachment(source, 0, AccessFlags.Write);
@@ -313,20 +282,23 @@ namespace Studios57.DeformableSnow
                         else
                             material.DisableKeyword(NormalsKeyword);
 
-                        material.SetFloat("_ExclusionEnabled", data.exclusion.IsValid() ? 1f : 0f);
-
                         // Neutral normal-and-height for the detail tap: 0.5 decodes to a flat
                         // normal, and 0.5 height leaves the albedo breakup unharmed.
                         material.SetTexture("_DetailTex",
                             data.detailTexture != null ? data.detailTexture : Texture2D.grayTexture);
-                        if (data.exclusion.IsValid())
-                            material.SetTexture("_ExclusionTex", data.exclusion);
 
                         var properties = DrawProperties;
                         properties.Clear();
                         RTHandle sceneCopyHandle = data.sceneCopy;
                         properties.SetTexture(BlitTextureId, sceneCopyHandle.rt);
                         properties.SetVector(BlitScaleBiasId, BlitScaleBias);
+                        properties.SetVector(LayerMasksId, new Vector4(
+                            data.surfaceDepth.IsValid() ? 1f : 0f, data.excludedDepth.IsValid() ? 1f : 0f,
+                            0f, 0f));
+                        if (data.surfaceDepth.IsValid())
+                            properties.SetTexture(SurfaceDepthId, ((RTHandle)data.surfaceDepth).rt);
+                        if (data.excludedDepth.IsValid())
+                            properties.SetTexture(ExcludedDepthId, ((RTHandle)data.excludedDepth).rt);
                         if (data.volumes.Count == 0)
                         {
                             properties.SetFloat(VolumeModeId, 0f);
@@ -395,20 +367,43 @@ namespace Studios57.DeformableSnow
                 }
             }
 
-            private static DrawingSettings CreateDrawingSettings(Camera camera, Material overrideMaterial)
+            private static TextureHandle RecordLayerDepth(RenderGraph renderGraph, UniversalRenderingData renderingData,
+                UniversalCameraData cameraData, TextureDesc sourceDesc, int layers, string passName)
             {
-                var sorting = new SortingSettings(camera) { criteria = SortingCriteria.CommonOpaque };
-                var settings = new DrawingSettings(new ShaderTagId("UniversalForward"), sorting)
+                if (layers == 0)
+                    return TextureHandle.nullHandle;
+
+                // Use the material's own depth passes to match wind, cutouts and backface culling.
+                var sorting = new SortingSettings(cameraData.camera) { criteria = SortingCriteria.CommonOpaque };
+                var drawing = new DrawingSettings(DepthOnlyTag, sorting) { enableInstancing = true };
+                drawing.SetShaderPassName(1, DepthNormalsTag);
+                drawing.SetShaderPassName(2, DepthNormalsOnlyTag);
+                var filtering = new FilteringSettings(RenderQueueRange.opaque, layers);
+                var listParams = new RendererListParams(renderingData.cullResults, drawing, filtering);
+                var rendererList = renderGraph.CreateRendererList(listParams);
+
+                var depthDesc = sourceDesc;
+                depthDesc.name = passName;
+                depthDesc.depthBufferBits = DepthBits.Depth32;
+                depthDesc.msaaSamples = MSAASamples.None;
+                depthDesc.bindTextureMS = false;
+                depthDesc.clearBuffer = true;
+                depthDesc.clearColor = Color.black;
+                depthDesc.filterMode = FilterMode.Point;
+                var maskDepth = renderGraph.CreateTexture(depthDesc);
+
+                using (var builder = renderGraph.AddRasterRenderPass<MaskPassData>(passName, out var passData))
                 {
-                    overrideMaterial = overrideMaterial,
-                    overrideMaterialPassIndex = 0,
-                    enableDynamicBatching = false,
-                    enableInstancing = false,
-                    perObjectData = PerObjectData.None
-                };
-                settings.SetShaderPassName(1, new ShaderTagId("UniversalForwardOnly"));
-                settings.SetShaderPassName(2, new ShaderTagId("SRPDefaultUnlit"));
-                return settings;
+                    passData.rendererList = rendererList;
+                    builder.UseRendererList(rendererList);
+                    builder.SetRenderAttachmentDepth(maskDepth, AccessFlags.Write);
+                    // An empty renderer list still needs a cleared depth texture.
+                    builder.AllowPassCulling(false);
+                    builder.SetRenderFunc((MaskPassData data, RasterGraphContext context) =>
+                        context.cmd.DrawRendererList(data.rendererList));
+                }
+
+                return maskDepth;
             }
         }
     }

@@ -30,6 +30,14 @@ This file is the living handoff record. Update it whenever a decision, measureme
 | Test device | RTX 3060 Laptop 6 GB, i7-11800H, 16 GB, Windows 10, 1920 × 1080 |
 | Frame-time budget | Approved: ≤ +1.0 ms GPU at 1080p, 1024² heightfield — re-validate on the benchmark route. |
 
+## 2026-12-10 Surface and exclusion layer coverage
+
+- `Runtime/DeformableSnowLayerFeature.cs` exposes **Surface Layers** and records selected and excluded opaque layers with their material depth passes. An empty surface selection keeps unrestricted coverage. Exclusions take priority when a layer appears in both settings.
+- `Shaders/DeformableSnowLayer.shader` compares both masks with camera depth. This follows displaced and alpha-clipped foliage and keeps hidden excluded geometry from clearing foreground snow.
+- Validation used a clean local UPM project in Unity 6000.3.14f1 with URP 17.3.0 on Windows and Direct3D 11 (RTX 3060 Laptop GPU). All 22 EditMode tests passed with URP assigned. A 128 x 128 orthographic render of an elevated, alpha-clipped card and an opaque floor verified selection, cutout gaps, and exclusion precedence.
+- [Render comparison](LayerMaskValidation.png), left to right, shows bare geometry, unrestricted snow, selected foliage, both layers selected with foliage excluded, and unrestricted snow with foliage excluded.
+- Materials need a URP depth or depth-normals pass that matches their visible pass. Mobile and XR rendering remain open for validation.
+
 ## 2026-12-04 PNG footprints and character exclusion
 
 - `Editor/DeformableSnowSetupWindow.cs`, `Editor/DeformableSnowCharacterSetup.cs`, `Editor/SnowFootprintTrace.cs` and `Editor/SnowFootprintEditor.cs` integrate PNG tracing, outline editing, per-foot mirroring and prefab application under **Characters**. The trace preserves concave edges on solid silhouettes and reconstructs the perimeter of split tread prints. Profiles retain source proportions for newly generated probes.

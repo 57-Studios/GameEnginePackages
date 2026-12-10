@@ -2,6 +2,16 @@
 
 All notable changes to this package are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Surface Layers** limits snow to selected opaque layers on the renderer feature. **Nothing** allows all eligible opaque layers.
+
+### Fixed
+
+- Snow layer masks follow the material's own depth passes, including wind-displaced and alpha-clipped foliage. **Exclusion Layers** takes priority in both selective and unrestricted modes.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added
