@@ -384,11 +384,11 @@ namespace Studios57.DeformableSnow
 
                 var depthDesc = sourceDesc;
                 depthDesc.name = passName;
+                // Setting depthBufferBits replaces the inherited color format in Render Graph.
                 depthDesc.depthBufferBits = DepthBits.Depth32;
                 depthDesc.msaaSamples = MSAASamples.None;
                 depthDesc.bindTextureMS = false;
                 depthDesc.clearBuffer = true;
-                depthDesc.clearColor = Color.black;
                 depthDesc.filterMode = FilterMode.Point;
                 var maskDepth = renderGraph.CreateTexture(depthDesc);
 

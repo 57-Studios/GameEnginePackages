@@ -79,6 +79,7 @@ namespace Studios57.DeformableSnow.Editor.Tests
             Assert.IsNotNull(feature);
             Assert.IsTrue(DeformableSnowSetup.HasFeature(rendererData));
             Assert.AreSame(material, FeatureProperty(feature, "appearanceMaterial").objectReferenceValue);
+            Assert.AreEqual(0, FeatureProperty(feature, "surfaceLayers").intValue);
             Assert.AreEqual(1 << 8, FeatureProperty(feature, "exclusionLayers").intValue);
             Assert.IsTrue(FeatureProperty(feature, "useExclusionMask").boolValue);
             Assert.IsFalse(FeatureProperty(feature, "injectInSceneView").boolValue);
@@ -140,6 +141,27 @@ namespace Studios57.DeformableSnow.Editor.Tests
             Assert.AreEqual(1 << 8, read.ExclusionLayers.value);
             Assert.IsFalse(read.UseExclusionMask);
             Assert.IsFalse(read.InjectInSceneView);
+        }
+
+        [Test]
+        public void EnsureFeature_RoundTripsSurfaceLayersOnRepeatedSetup()
+        {
+            var installed = new DeformableSnowSetupSettings { SurfaceLayers = 1 << 6 };
+            var feature = DeformableSnowSetup.EnsureFeature(rendererData, material, installed, out _);
+
+            var settings = new DeformableSnowSetupSettings();
+            DeformableSnowSetup.ReadFeatureSettings(feature, settings);
+            Assert.AreEqual(1 << 6, settings.SurfaceLayers.value);
+
+            settings.ExclusionLayers = 1 << 6;
+            DeformableSnowSetup.EnsureFeature(rendererData, material, settings, out bool added);
+            Assert.IsFalse(added);
+            Assert.AreEqual(1 << 6, FeatureProperty(feature, "surfaceLayers").intValue);
+            Assert.AreEqual(1 << 6, FeatureProperty(feature, "exclusionLayers").intValue);
+
+            settings.SurfaceLayers = 1 << 3;
+            DeformableSnowSetup.EnsureFeature(rendererData, material, settings, out _);
+            Assert.AreEqual(1 << 3, FeatureProperty(feature, "surfaceLayers").intValue);
         }
 
         [Test]

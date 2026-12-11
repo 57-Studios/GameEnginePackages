@@ -88,6 +88,14 @@ namespace Studios57.DeformableSnow.Editor
             EditorGUILayout.EndScrollView();
         }
 
+        private static LayerMask DrawLayerMask(GUIContent label, LayerMask layers)
+        {
+            int selected = EditorGUILayout.MaskField(label,
+                UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(layers),
+                UnityEditorInternal.InternalEditorUtility.layers);
+            return UnityEditorInternal.InternalEditorUtility.ConcatenatedLayersMaskToLayerMask(selected);
+        }
+
         private void DrawSetup()
         {
             EditorGUILayout.LabelField("Renderer", EditorStyles.boldLabel);
@@ -117,19 +125,15 @@ namespace Studios57.DeformableSnow.Editor
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Feature Settings", EditorStyles.boldLabel);
+            settings.SurfaceLayers = DrawLayerMask(new GUIContent("Surface Layers",
+                "Limit snow to these opaque layers. Nothing allows all opaque layers."), settings.SurfaceLayers);
             settings.UseExclusionMask = EditorGUILayout.Toggle(new GUIContent("Use Exclusion Mask",
                     "Draw a mask that keeps objects on the selected layers clear of snow."),
                 settings.UseExclusionMask);
 
             using (new EditorGUI.DisabledScope(!settings.UseExclusionMask))
-            {
-                int layerMask = EditorGUILayout.MaskField(new GUIContent("Exclusion Layers",
-                        "Characters and props belong here. The terrain must not."),
-                    UnityEditorInternal.InternalEditorUtility.LayerMaskToConcatenatedLayersMask(settings.ExclusionLayers),
-                    UnityEditorInternal.InternalEditorUtility.layers);
-                settings.ExclusionLayers = UnityEditorInternal.InternalEditorUtility
-                    .ConcatenatedLayersMaskToLayerMask(layerMask);
-            }
+                settings.ExclusionLayers = DrawLayerMask(new GUIContent("Exclusion Layers",
+                    "Keep snow off these layers, even when they are selected under Surface Layers."), settings.ExclusionLayers);
 
             int characterLayers = LayerMask.GetMask("Player", "Enemy", "FPS Object", "FPSObject", "BodyPart");
             using (new EditorGUI.DisabledScope(characterLayers == 0))

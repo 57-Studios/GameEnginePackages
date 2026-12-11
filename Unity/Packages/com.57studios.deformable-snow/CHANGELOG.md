@@ -6,7 +6,7 @@ All notable changes to this package are documented in this file.
 
 ### Added
 
-- **Surface Layers** limits snow to selected opaque layers on the renderer feature. **Nothing** allows all eligible opaque layers.
+- **Surface Layers** limits snow to selected opaque layers from the Setup tab or renderer feature. **Nothing** allows all eligible opaque layers.
 
 ### Fixed
 

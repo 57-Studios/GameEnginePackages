@@ -836,7 +836,7 @@ public int Mode { get; set; }</p>
       <p>The layer is falling back to per-triangle normals, which means the depth-normals prepass did not run or your terrain shader has no <code>DepthNormals</code> pass. Stock <code>TerrainLit</code> is fine. If you use a custom terrain shader, add the pass.</p>
 
       <h3>Characters are painted white</h3>
-      <p>Set <em>Surface Layers</em> on the renderer feature to limit coverage to selected opaque layers. <em>Nothing</em> allows all eligible opaque layers. With <em>Use Exclusion Mask</em> enabled, <em>Exclusion Layers</em> takes priority over an overlapping surface selection.</p>
+      <p>Set <em>Surface Layers</em> in the Setup tab or on the renderer feature to limit coverage to selected opaque layers. <em>Nothing</em> allows all eligible opaque layers. With <em>Use Exclusion Mask</em> enabled, <em>Exclusion Layers</em> takes priority over an overlapping surface selection.</p>
       <p>Layer filtering uses each material's URP depth pass so visible cutouts and vertex motion are respected. Camera depth keeps excluded meshes behind a wall from removing snow on the wall.</p>
 
       <h3>Prints appear, but not under the feet</h3>

@@ -86,7 +86,7 @@ Only the renderer used by the current quality level is configured. If another qu
 
 ### Surface and exclusion layers
 
-Set **Surface Layers** on the **Deformable Snow Layer** renderer feature to limit coverage to selected opaque layers. **Nothing** allows all eligible opaque layers. With **Use Exclusion Mask** enabled, **Exclusion Layers** takes priority over an overlapping surface selection.
+Set **Surface Layers** in the **Setup** tab or on the **Deformable Snow Layer** renderer feature to limit coverage to selected opaque layers. **Nothing** allows all eligible opaque layers. With **Use Exclusion Mask** enabled, **Exclusion Layers** takes priority over an overlapping surface selection.
 
 The layer filters use each material's URP depth or depth-normals pass. Custom shaders with wind or alpha clipping should reproduce those effects in their depth pass so the mask follows the visible surface.
 

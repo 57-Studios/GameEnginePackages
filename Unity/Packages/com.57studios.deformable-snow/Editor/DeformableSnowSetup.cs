@@ -14,6 +14,9 @@ namespace Studios57.DeformableSnow.Editor
     [Serializable]
     public sealed class DeformableSnowSetupSettings
     {
+        /// <summary>Opaque layers eligible for snow. An empty mask allows all opaque layers.</summary>
+        public LayerMask SurfaceLayers;
+
         /// <summary>Objects on these layers are never painted with snow. Characters and props belong here.</summary>
         public LayerMask ExclusionLayers;
 
@@ -51,6 +54,7 @@ namespace Studios57.DeformableSnow.Editor
         private const string RendererFeatureMapProperty = "m_RendererFeatureMap";
         private const string DefaultRendererIndexProperty = "m_DefaultRendererIndex";
         private const string AppearanceMaterialProperty = "appearanceMaterial";
+        private const string SurfaceLayersProperty = "surfaceLayers";
         private const string ExclusionLayersProperty = "exclusionLayers";
         private const string UseExclusionMaskProperty = "useExclusionMask";
         private const string InjectInSceneViewProperty = "injectInSceneView";
@@ -134,6 +138,10 @@ namespace Studios57.DeformableSnow.Editor
                 return;
 
             var serialized = new SerializedObject(feature);
+            SerializedProperty surfaces = serialized.FindProperty(SurfaceLayersProperty);
+            if (surfaces != null)
+                settings.SurfaceLayers = surfaces.intValue;
+
             SerializedProperty layers = serialized.FindProperty(ExclusionLayersProperty);
             if (layers != null)
                 settings.ExclusionLayers = layers.intValue;
@@ -377,6 +385,7 @@ namespace Studios57.DeformableSnow.Editor
             Undo.RecordObject(feature, UndoLabel);
 
             SetObject(serialized, AppearanceMaterialProperty, material);
+            SetInt(serialized, SurfaceLayersProperty, settings.SurfaceLayers.value);
             SetInt(serialized, ExclusionLayersProperty, settings.ExclusionLayers.value);
             SetBool(serialized, UseExclusionMaskProperty, settings.UseExclusionMask);
             SetBool(serialized, InjectInSceneViewProperty, settings.InjectInSceneView);

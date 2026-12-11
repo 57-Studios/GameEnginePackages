@@ -30,6 +30,21 @@ This file is the living handoff record. Update it whenever a decision, measureme
 | Test device | RTX 3060 Laptop 6 GB, i7-11800H, 16 GB, Windows 10, 1920 × 1080 |
 | Frame-time budget | Approved: ≤ +1.0 ms GPU at 1080p, 1024² heightfield — re-validate on the benchmark route. |
 
+## 2026-12-11 Layer mask review and 1080p validation
+
+- `Editor/DeformableSnowSetup.cs` and `Editor/DeformableSnowSetupWindow.cs` expose Surface Layers in Setup and read it back from the installed feature. The unused Resources shader and its material properties were removed. The layer depth texture format is set by `TextureDesc.depthBufferBits` in URP 17.3, which replaces the inherited color format.
+- All 25 EditMode tests passed in Unity 6000.3.14f1 / URP 17.3.0. Added checks cover the default, Setup round trips, and exclusion precedence on a displaced alpha cutout in perspective and orthographic renders.
+- [1080p edge comparison](LayerMaskEdgeComparison.png) uses an orthographic scene with a lit sphere, a displaced alpha-clipped card, and an opaque floor. At 1920 x 1080 on Windows D3D11 (RTX 3060 Laptop GPU), the sphere crop matched 0.3.0 pixel for pixel at 1x and 4x MSAA and at two camera positions a fraction of a pixel apart. The cutout kept snow in its gaps and removed it from the visible card. The original single-sample mask also had a hard mask edge in this fixture, so the depth comparison keeps its existing cutoff.
+
+- The 1920 x 1080 standalone D3D11 benchmark used GPU timestamp queries around the camera, with MSAA disabled. The camera viewed an 80 m floor and either 120 or 1,080 grid-distributed opaque spheres and alpha-clipped cards. The surface mask selected the floor and cards. The exclusion mask selected the spheres. Each mode had six alternating-order blocks of 140 valid frames after warm-up.
+
+  | Fixture | Snow off | Snow, masks off | Exclusion only | Both masks | Both masks minus snow with masks off |
+  |---|---:|---:|---:|---:|---:|
+  | 120 objects | 0.157 ms | 0.305 ms | 0.312 ms | 0.363 ms | +0.048 ms |
+  | 1,080 objects | 0.244 ms | 0.545 ms | 1.857 ms | 4.562 ms | +4.049 ms |
+
+  Timings are medians of block medians. Deltas use paired blocks. Both masks added 0.193 ms and 4.321 ms over snow disabled, respectively. In a separate 0.3.0 build of the dense fixture, the exclusion-only increment over snow with masking disabled was +0.111 ms, compared with +1.400 ms for the PR. The dense fixture exceeds the +1.0 ms budget. The full TestBench route, mobile, and XR remain open for performance validation.
+
 ## 2026-12-10 Surface and exclusion layer coverage
 
 - `Runtime/DeformableSnowLayerFeature.cs` exposes **Surface Layers** and records selected and excluded opaque layers with their material depth passes. An empty surface selection keeps unrestricted coverage. Exclusions take priority when a layer appears in both settings.
@@ -42,7 +57,7 @@ This file is the living handoff record. Update it whenever a decision, measureme
 
 - `Editor/DeformableSnowSetupWindow.cs`, `Editor/DeformableSnowCharacterSetup.cs`, `Editor/SnowFootprintTrace.cs` and `Editor/SnowFootprintEditor.cs` integrate PNG tracing, outline editing, per-foot mirroring and prefab application under **Characters**. The trace preserves concave edges on solid silhouettes and reconstructs the perimeter of split tread prints. Profiles retain source proportions for newly generated probes.
 - `Runtime/SnowSoleProfile.cs` and `Runtime/SnowSoleMesh.cs` cache a capture mesh per sole profile. `Runtime/DeformableSnowDeformer.cs` and `Runtime/DeformableSnowVolume.cs` capture this mesh using the existing ground contact and heightfield passes. Following volumes capture nearby explicit footprint shapes so one local player volume can record nearby NPC tracks.
-- Changeset 487 showed that the consumer renderer needed depth textures, explicit character and equipment layers, and a local owner’s following volume. **Add Character Layers** helps configure the renderer with project-defined layers. `Runtime/DeformableSnowLayerFeature.cs` and `Shaders/Resources/DeformableSnowSolid.shader` use the camera depth to reject hidden portions of the exclusion silhouette. The shader lives in Resources so the build includes it.
+- Changeset 487 showed that the consumer renderer needed depth textures, explicit character and equipment layers, and a local owner’s following volume. **Add Character Layers** helps configure the renderer with project-defined layers. `Runtime/DeformableSnowLayerFeature.cs` and `Shaders/Resources/DeformableSnowSolid.shader` used camera depth to reject hidden portions of the exclusion silhouette. The material depth masks replaced this shader in the December 10 change.
 - Validation used a clean local UPM project in Unity 6000.3.14f1 with URP 17.3.0 on Windows and Direct3D 11 (RTX 3060 Laptop GPU). All 17 EditMode tests passed. At 128 × 128, a synthetic scene with an exposed excluded mesh and an excluded mesh hidden behind a wall kept the exposed mesh clear and the wall snow-covered in both perspective and orthographic renders.
 - The same 128 × 128 GPU check captured two mirrored concave stamps in one following volume, including a probe outside the player hierarchy. Both occupied 583 pixels and the mirrored masks matched pixel for pixel. [Raw capture mask](SoleProfileCapture.png).
 - The exclusion pass covers opaque render queues. The PNG tracer fills interior tread gaps and expects one footprint per image. Mobile player and gameplay-scene validation remain open.
@@ -527,7 +542,7 @@ A second, independent defect was fixed at the same time: the runtime material in
 |---|---|
 | `Runtime/DeformableSnowLayerFeature.cs` | **New.** `ScriptableRendererFeature` at `AfterRenderingOpaques`: exclusion mask, then a composite blit that shades depth. Resolves and binds the volume. |
 | `Shaders/DeformableSnowLayer.shader` | **New.** `57Studios/DeformableSnow/Layer`. Depth → world position → derivative normal → slope coverage → heightfield relief → slush shading. |
-| `Shaders/DeformableSnowSolid.shader` | **New.** Flat-white override for the exclusion mask. |
+| `Shaders/DeformableSnowSolid.shader` | Original flat-white exclusion override, since replaced by material depth passes. |
 | `Runtime/Studios57.DeformableSnow.Runtime.asmdef` | Added `Unity.RenderPipelines.Core.Runtime` and `Unity.RenderPipelines.Universal.Runtime`; the assembly had no URP reference at all. |
 | `Runtime/DeformableSnowVolume.cs` | `Simulate(dt, captured)`: the contact term is zeroed on frames the capture was skipped, and the blur is skipped with it. `ResolveTerrain` result is cached and pinned state tracked. |
 | `Compute/Resources/DeformableSnow.compute` | New `ContactScale` uniform, multiplied into the contact term. |
